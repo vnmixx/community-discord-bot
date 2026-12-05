@@ -1,0 +1,41 @@
+{
+  "name": "vnmixx-discord-bot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --hot api/index.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check",
+    "db:init": "bun run scripts/init-db.ts",
+    "commands:register": "bun run scripts/register-commands.ts",
+    "prepare": "husky"
+  },
+  "dependencies": {
+    "@libsql/client": "^0.18.0",
+    "@vercel/functions": "^3.12.1",
+    "@vercel/schedules": "^0.0.3",
+    "discord-api-types": "^0.38.62",
+    "discord-interactions": "^4.4.0",
+    "hono": "^4.13.23"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.6.3",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
+    "typescript": "^7.0.2"
+  },
+  "lint-staged": {
+    "*.{ts,tsx,js,mjs}": [
+      "oxlint --fix"
+    ],
+    "*": [
+      "oxfmt --no-error-on-unmatched-pattern"
+    ]
+  }
+}
