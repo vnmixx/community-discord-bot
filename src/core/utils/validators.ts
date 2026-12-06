@@ -1,0 +1,115 @@
+import { ValidationError } from "../errors/app-error.ts";
+
+const HEX_COLOR_REGEX = /^#?([0-9a-fA-F]{6})$/;
+const MAX_ICON_BYTES = 256 * 1024;
+const ALLOWED_ICON_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const BLOCKED_ROLE_KEYWORDS = [
+  "admin",
+  "administrator",
+  "mod",
+  "moderator",
+  "owner",
+  "founder",
+  "staff",
+  "helper",
+  "support",
+  "system",
+  "discord",
+  "everyone",
+  "here",
+];
+
+const STAFF_PERMISSION_MASK =
+  (1n << 3n) | // ADMINISTRATOR
+  (1n << 5n) | // MANAGE_GUILD
+  (1n << 28n); // MANAGE_ROLES
+
+export interface AttachmentLike {
+  url: string;
+  content_type?: string;
+  size: number;
+}
+
+/**
+ * Parses a #RRGGBB or RRGGBB hex string into a 24-bit integer, or returns null if invalid.
+ */
+export function parseHexColor(input: string): number | null {
+  const match = HEX_COLOR_REGEX.exec(input.trim());
+  const hex = match?.[1];
+  if (!hex) {
+    return null;
+  }
+  return Number.parseInt(hex, 16);
+}
+
+/**
+ * Formats a 24-bit color integer back into #RRGGBB notation.
+ */
+export function formatHexColor(color: number): string {
+  return `#${color.toString(16).padStart(6, "0").toUpperCase()}`;
+}
+
+/**
+ * Validates and trims a role name against Discord's 1..100 character constraint.
+ */
+export function validateRoleName(input: string): string | null {
+  const trimmed = input.trim();
+  if (trimmed.length === 0 || trimmed.length > 100) {
+    return null;
+  }
+  return trimmed;
+}
+
+/**
+ * Checks if a role name contains blocked staff/system keywords or matches an existing staff role.
+ * Returns a Vietnamese error message if blocked, or null when safe.
+ */
+export function getBlockedRoleNameReason(
+  name: string,
+  guildRoles: Array<{ id: string; name: string; permissions: string }> = [],
+): string | null {
+  const normalized = name.trim().toLowerCase();
+
+  const matchedKeyword = BLOCKED_ROLE_KEYWORDS.find((kw) => normalized.includes(kw));
+  if (matchedKeyword) {
+    return `Tên vai trò không được chứa từ khóa nhạy cảm hoặc giả mạo ban quản trị (\`${matchedKeyword}\`).`;
+  }
+
+  const matchesStaffRole = guildRoles.some((role) => {
+    const isStaff = (BigInt(role.permissions || "0") & STAFF_PERMISSION_MASK) !== 0n;
+    return isStaff && role.name.trim().toLowerCase() === normalized;
+  });
+
+  if (matchesStaffRole) {
+    return "Tên vai trò không được trùng với tên vai trò của ban quản trị trên máy chủ.";
+  }
+
+  return null;
+}
+
+/**
+ * Downloads a Discord attachment image and encodes it as a base64 Data URI for role icons.
+ */
+export async function fetchAttachmentAsDataUri(attachment: AttachmentLike): Promise<string> {
+  const mimeType = attachment.content_type?.split(";")[0]?.trim().toLowerCase();
+  if (!mimeType || !ALLOWED_ICON_MIME_TYPES.has(mimeType)) {
+    throw new ValidationError("Chỉ hỗ trợ ảnh PNG, JPEG hoặc WebP cho biểu tượng vai trò.");
+  }
+
+  if (attachment.size > MAX_ICON_BYTES) {
+    throw new ValidationError("Ảnh biểu tượng vượt quá giới hạn 256 KB của Discord.");
+  }
+
+  const response = await fetch(attachment.url);
+  if (!response.ok) {
+    throw new ValidationError(`Không thể tải ảnh từ Discord CDN (HTTP ${response.status}).`);
+  }
+
+  const arrayBuffer = await response.arrayBuffer();
+  if (arrayBuffer.byteLength > MAX_ICON_BYTES) {
+    throw new ValidationError("Ảnh biểu tượng vượt quá giới hạn 256 KB của Discord.");
+  }
+
+  const base64 = Buffer.from(arrayBuffer).toString("base64");
+  return `data:${mimeType};base64,${base64}`;
+}

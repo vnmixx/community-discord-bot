@@ -21,7 +21,7 @@ Xây dựng hệ thống Discord Bot cho phép **Server Boosters** (và các th�
 
 ### 1.2 Nguyên tắc thiết kế (Clean Architecture Scope)
 
-- **Minimalist Surface:** Chỉ cung cấp đúng **2 Slash Commands** (`/role` và `/role-grant`) và **1 Cron Job** (`/api/schedules/sync-boosters`). Không xây dựng Web Dashboard, Button/Modal rườm rà hay các lệnh thừa.
+- **Minimalist Surface:** Chỉ cung cấp đúng **2 Slash Commands** (`/role` và `/role-grant`) và **1 Cron Job** (`/api/schedules/sync-roles`). Không xây dựng Web Dashboard, Button/Modal rườm rà hay các lệnh thừa.
 - **Zero Privileged Intents:** Không dùng Gateway WebSocket và không yêu cầu `GUILD_MEMBERS` Privileged Intent, đảm bảo bot có thể mở rộng sang nhiều server mà không vướng quy trình xét duyệt Intent của Discord.
 - **Fail-Safe & Self-Healing:** Tự động phục hồi khi role bị xóa thủ công trên Discord và giữ lại thiết kế role cũ cho Booster trong một khoảng thời gian ân hạn (`ROLE_GRACE_DAYS`) sau khi hết Boost.
 
@@ -294,20 +294,21 @@ Hệ thống áp dụng kiểm soát **4 lớp phòng thủ (Defense-in-Depth)**
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "bunVersion": "1.x",
   "functions": {
-    "api/schedules/sync-boosters.ts": {
+    "api/schedules/sync-roles.ts": {
       "experimentalTriggers": [{ "type": "schedule/v1beta" }]
     }
   },
   "schedules": {
-    "sync-boosters": {
-      "schedule": "0 * * * *",
-      "function": "api/schedules/sync-boosters"
+    "sync-roles": {
+      "schedule": "0 0,8-23 * * *",
+      "timezone": "Asia/Ho_Chi_Minh",
+      "function": "api/schedules/sync-roles"
     }
   }
 }
 ```
 
-### 6.2 Quy trình xử lý trong `sync-boosters` (1 lần/giờ)
+### 6.2 Quy trình xử lý trong `sync-roles` (1 lần/giờ)
 
 1. Truy vấn toàn bộ bản ghi `WHERE is_permanent = 0` từ `custom_roles`.
 2. Duyệt từng bản ghi với độ trễ nhỏ / batching an toàn để không chạm Discord Rate Limit (`429`):
@@ -330,24 +331,34 @@ vnmixx-discord-bot/
 ├── api/
 │   ├── index.ts                     # Entrypoint Hono cho toàn bộ HTTP routes (/api/interactions)
 │   └── schedules/
-│       └── sync-boosters.ts         # Private schedule handler (@vercel/schedules)
+│       └── sync-roles.ts         # Private schedule handler (@vercel/schedules)
 ├── src/
-│   ├── app.ts                       # Khởi tạo Hono instance & middleware
-│   ├── commands/
-│   │   ├── role.ts                  # Business logic cho /role
-│   │   └── role-grant.ts            # Business logic cho /role-grant
+│   ├── app.ts                                 # Khởi tạo Hono instance, Ed25519 guard & Command Router
+│   ├── core/                                  # Hạ tầng dùng chung cho mọi module
+│   │   ├── config/
+│   │   │   └── env.ts                         # Typed environment configuration
+│   │   ├── discord/
+│   │   │   ├── permissions.ts                 # Bitwise permission & role hierarchy helpers
+│   │   │   ├── registry.ts                    # Central Command Registry (1 nguồn duy nhất)
+│   │   │   ├── rest.ts                        # Wrapper Discord REST API v10 + lỗi 403/404/429
+│   │   │   └── types.ts                       # Contract BotCommand & CommandDefinition
+│   │   └── utils/
+│   │       └── validators.ts                  # Parse hex, validate tên & attachment -> base64
 │   ├── db/
-│   │   ├── client.ts                # Khởi tạo @libsql/client (Turso)
-│   │   ├── schema.sql               # DDL tạo bảng custom_roles
-│   │   └── repository.ts            # Các hàm CRUD sạch sẽ (getRole, upsertRole, listForSync...)
-│   ├── services/
-│   │   └── discord-rest.ts          # Wrapper gọi Discord REST API v10 + xử lý lỗi 403/404/429
-│   └── utils/
-│       ├── permissions.ts           # BigInt bitmask checks (app_permissions, member.permissions)
-│       └── validators.ts            # Parse hex -> int, validate attachment size/mime, tải ảnh -> base64
+│   │   ├── client.ts                          # Khởi tạo Drizzle ORM (libSQL + RQB v2)
+│   │   ├── relations.ts                       # Định nghĩa quan hệ tập trung (defineRelations)
+│   │   └── schema/
+│   │       └── index.ts                       # Gom re-export schema từ các modules
+│   └── modules/                               # Kiến trúc Feature-Module (mỗi tính năng 1 folder)
+│       └── booster-roles/
+│           ├── booster-roles.schema.ts        # Drizzle schema bảng custom_roles
+│           ├── booster-roles.repo.ts          # Repository truy vấn DB cho module
+│           ├── booster-roles.service.ts       # Nghiệp vụ cốt lõi (tạo/sửa role, grant/revoke)
+│           ├── booster-roles.commands.ts      # Định nghĩa & handler /role, /role-grant
+│           └── booster-roles.job.ts           # Cron job đồng bộ & dọn dẹp role
 ├── scripts/
-│   ├── register-commands.ts         # Script CLI chạy 1 lần đăng ký Slash Commands lên Discord
-│   └── init-db.ts                   # Script chạy schema.sql lên Turso
+│   └── register-commands.ts                   # Tự đọc từ Command Registry để đăng ký lên Discord
+├── drizzle.config.ts                          # Cấu hình Drizzle Kit (dialect: turso)
 ├── .env.example
 ├── package.json
 ├── tsconfig.json
@@ -366,6 +377,7 @@ vnmixx-discord-bot/
 | `TURSO_DATABASE_URL` | Có        | URL kết nối Turso (`libsql://...` ở production; `file:local.db` ở local dev). |
 | `TURSO_AUTH_TOKEN`   | Có (Prod) | Auth token của Turso Database (tự động cấp qua Vercel Marketplace).           |
 | `ROLE_GRACE_DAYS`    | Không     | Số ngày giữ role trống sau khi hết Boost trước khi tự xóa hẳn (mặc định `7`). |
+| `ERROR_WEBHOOK_URL`  | Không     | Discord Webhook URL nhận cảnh báo khi có lỗi hệ thống runtime.                |
 
 ---
 
@@ -411,7 +423,7 @@ vnmixx-discord-bot/
 
 ### Phase 3: Lifecycle Automation (Vercel Schedule)
 
-- Triển khai `api/schedules/sync-boosters.ts` với `handleSchedule` từ `@vercel/schedules`.
+- Triển khai `api/schedules/sync-roles.ts` với `handleSchedule` từ `@vercel/schedules`.
 - Cấu hình `vercel.json` chạy mỗi giờ (`0 * * * *`) và test toàn bộ logic Detach / Re-attach / Grace Period Delete.
 
 ### Phase 4: End-to-End Verification Checklist

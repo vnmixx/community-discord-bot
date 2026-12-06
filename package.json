@@ -10,8 +10,12 @@
     "lint:fix": "oxlint --fix",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
-    "db:init": "bun run scripts/init-db.ts",
+    "db:push": "drizzle-kit push",
+    "db:push:prod": "bun --env-file=.env.production x drizzle-kit push",
+    "db:generate": "drizzle-kit generate",
+    "db:studio": "drizzle-kit studio",
     "commands:register": "bun run scripts/register-commands.ts",
+    "commands:register:prod": "bun --env-file=.env.production run scripts/register-commands.ts",
     "prepare": "husky"
   },
   "dependencies": {
@@ -20,10 +24,12 @@
     "@vercel/schedules": "^0.0.3",
     "discord-api-types": "^0.38.62",
     "discord-interactions": "^4.4.0",
+    "drizzle-orm": "^1.0.0-rc.6",
     "hono": "^4.13.23"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
+    "drizzle-kit": "^1.0.0-rc.6",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.3",
     "oxfmt": "^0.81.0",
