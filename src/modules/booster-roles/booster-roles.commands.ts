@@ -1,58 +1,69 @@
 import {
-  ApplicationCommandOptionType,
   ApplicationCommandType,
-  type APIApplicationCommandInteractionDataOption,
+  ComponentType,
+  type APIChatInputApplicationCommandInteraction,
+  type APIMessageComponentInteraction,
+  type APIModalSubmissionComponent,
+  type APIModalSubmitInteraction,
 } from "discord-api-types/v10";
-import type { BotCommand, BotComponentHandler } from "../../core/discord/types.js";
-import { NotFoundError, PermissionError, ValidationError } from "../../core/errors/app-error.js";
-import type { RoleListFilter } from "./booster-roles.repo.js";
+import type { BotCommand, BotComponentHandler, BotModalHandler } from "../../core/discord/types.js";
+import { PermissionError, ValidationError } from "../../core/errors/app-error.js";
 import {
-  clearMemberRole,
-  customizeMemberRole,
-  getMemberRoleInfo,
+  getMemberAdminDetailCard,
   grantPermanentRole,
-  LIST_COMPONENT_PREFIX,
   listCustomRolesCard,
   revokePermanentRole,
   runManualRoleSync,
+  switchMemberRoleType,
+} from "./booster-roles.admin.service.js";
+import {
+  buildGrantPanelCard,
+  buildRevokePanelCard,
+  getRoleAdminPanel,
+} from "./booster-roles.admin-ui.js";
+import {
+  clearMemberRole,
+  customizeMemberRole,
+  getMemberEditModalData,
+  getMemberRolePanel,
+} from "./booster-roles.member.service.js";
+import { buildMemberClearCard } from "./booster-roles.member-ui.js";
+import type { RoleListFilter } from "./booster-roles.repo.js";
+import {
+  ADMIN_PANEL_PREFIX,
+  LIST_COMPONENT_PREFIX,
+  ROLE_EDIT_MODAL_ID,
+  ROLE_PANEL_PREFIX,
   type ClearTarget,
-} from "./booster-roles.service.js";
+  type GuildMemberContext,
+} from "./booster-roles.shared.js";
 
-function getStringOption(
-  options: APIApplicationCommandInteractionDataOption[] | undefined,
-  name: string,
-): string | undefined {
-  const opt = options?.find(
-    (item) => item.name === name && item.type === ApplicationCommandOptionType.String,
-  );
-  return opt && opt.type === ApplicationCommandOptionType.String ? opt.value : undefined;
-}
-
-function getIdOption(
-  options: APIApplicationCommandInteractionDataOption[] | undefined,
-  name: string,
-  expectedType:
-    | ApplicationCommandOptionType.Attachment
-    | ApplicationCommandOptionType.User
-    | ApplicationCommandOptionType.Role,
-): string | undefined {
-  const opt = options?.find((item) => item.name === name && item.type === expectedType);
-  if (!opt) return undefined;
-  if (
-    opt.type === ApplicationCommandOptionType.Attachment ||
-    opt.type === ApplicationCommandOptionType.User ||
-    opt.type === ApplicationCommandOptionType.Role
-  ) {
-    return opt.value;
+function requireGuildMember(
+  interaction:
+    | APIChatInputApplicationCommandInteraction
+    | APIMessageComponentInteraction
+    | APIModalSubmitInteraction,
+  errorMessage: string,
+): { guildId: string; member: GuildMemberContext } {
+  const guildId = interaction.guild_id;
+  const member = interaction.member;
+  if (!guildId || !member) {
+    throw new PermissionError(errorMessage);
   }
-  return undefined;
+  return { guildId, member };
 }
 
 function parseFilter(raw: string | undefined): RoleListFilter {
-  if (raw === "booster" || raw === "permanent") {
-    return raw;
-  }
-  return "all";
+  return raw === "booster" || raw === "permanent" ? raw : "all";
+}
+
+function parsePositivePage(raw: string | undefined): number {
+  const parsed = Number.parseInt(raw ?? "1", 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+}
+
+function parseOptionalId(raw: string | undefined): string | undefined {
+  return raw && raw !== "none" ? raw : undefined;
 }
 
 function parseClearTarget(raw: string | undefined): ClearTarget {
@@ -62,127 +73,143 @@ function parseClearTarget(raw: string | undefined): ClearTarget {
   throw new ValidationError("Vui lòng chọn mục cần xóa hợp lệ.");
 }
 
+function extractModalTextValue(
+  components: APIModalSubmissionComponent[],
+  customId: string,
+): string | undefined {
+  for (const item of components) {
+    if (item.type === ComponentType.Label && item.component.type === ComponentType.TextInput) {
+      if (item.component.custom_id === customId) {
+        const trimmed = item.component.value.trim();
+        return trimmed.length > 0 ? trimmed : undefined;
+      }
+    }
+    if (item.type === ComponentType.ActionRow) {
+      const child = item.components.find((c) => c.custom_id === customId);
+      if (child) {
+        const trimmed = child.value.trim();
+        return trimmed.length > 0 ? trimmed : undefined;
+      }
+    }
+  }
+  return undefined;
+}
+
+function extractModalFileAttachmentId(
+  components: APIModalSubmissionComponent[],
+  customId: string,
+): string | undefined {
+  for (const item of components) {
+    if (item.type === ComponentType.Label && item.component.type === ComponentType.FileUpload) {
+      if (item.component.custom_id === customId) {
+        return item.component.values[0];
+      }
+    }
+  }
+  return undefined;
+}
+
 const roleCommand: BotCommand = {
   definition: {
     name: "role",
     type: ApplicationCommandType.ChatInput,
-    description: "Quản lý vai trò riêng của bạn (Booster / Vĩnh viễn)",
+    description: "Quản lý vai trò riêng của bạn",
     default_member_permissions: null,
-    options: [
-      {
-        name: "edit",
-        type: ApplicationCommandOptionType.Subcommand,
-        description: "Tạo mới hoặc chỉnh sửa tên, màu sắc, biểu tượng vai trò",
-        options: [
-          {
-            name: "name",
-            type: ApplicationCommandOptionType.String,
-            description: "Tên vai trò (tối đa 100 ký tự)",
-            required: false,
-            max_length: 100,
-          },
-          {
-            name: "color1",
-            type: ApplicationCommandOptionType.String,
-            description: "Mã màu chính Hex (vd: #ff5500)",
-            required: false,
-          },
-          {
-            name: "color2",
-            type: ApplicationCommandOptionType.String,
-            description: "Mã màu thứ 2 cho hiệu ứng 2 màu (Hex, vd: #00ff00)",
-            required: false,
-          },
-          {
-            name: "icon",
-            type: ApplicationCommandOptionType.Attachment,
-            description: "Ảnh biểu tượng cho vai trò (PNG/JPG/WebP <= 256KB)",
-            required: false,
-          },
-        ],
-      },
-      {
-        name: "clear",
-        type: ApplicationCommandOptionType.Subcommand,
-        description: "Xóa màu hoặc ảnh biểu tượng khỏi vai trò riêng",
-        options: [
-          {
-            name: "target",
-            type: ApplicationCommandOptionType.String,
-            description: "Chọn phần muốn xóa về mặc định",
-            required: true,
-            choices: [
-              { name: "Xóa màu phụ (chỉ giữ 1 màu)", value: "secondary_color" },
-              { name: "Xóa toàn bộ màu (về mặc định)", value: "colors" },
-              { name: "Xóa ảnh biểu tượng", value: "icon" },
-              { name: "Xóa cả màu và biểu tượng", value: "all" },
-            ],
-          },
-        ],
-      },
-      {
-        name: "info",
-        type: ApplicationCommandOptionType.Subcommand,
-        description: "Xem thông tin vai trò riêng và quyền hiện tại của bạn",
-      },
-    ],
+    options: [],
   },
   async execute(interaction) {
-    const guildId = interaction.guild_id;
-    const member = interaction.member;
-    if (!guildId || !member) {
-      throw new PermissionError("Lệnh `/role` chỉ sử dụng được bên trong máy chủ.");
+    const { guildId, member } = requireGuildMember(
+      interaction,
+      "Lệnh `/role` chỉ sử dụng được bên trong máy chủ.",
+    );
+
+    return getMemberRolePanel({
+      guildId,
+      appPermissions: interaction.app_permissions,
+      member,
+    });
+  },
+};
+
+const rolePanelHandler: BotComponentHandler = {
+  prefix: ROLE_PANEL_PREFIX,
+  async openModal(interaction) {
+    if (interaction.data.custom_id !== `${ROLE_PANEL_PREFIX}edit_open`) {
+      return null;
     }
 
-    const subcommand = interaction.data.options?.[0];
-    if (!subcommand || subcommand.type !== ApplicationCommandOptionType.Subcommand) {
-      throw new ValidationError("Cú pháp lệnh không hợp lệ.");
-    }
+    const { guildId, member } = requireGuildMember(
+      interaction,
+      "Thao tác này chỉ dùng được bên trong máy chủ.",
+    );
 
-    if (subcommand.name === "info") {
-      return getMemberRoleInfo({
+    return getMemberEditModalData({
+      guildId,
+      appPermissions: interaction.app_permissions,
+      member,
+    });
+  },
+  async execute(interaction) {
+    const { guildId, member } = requireGuildMember(
+      interaction,
+      "Thao tác này chỉ dùng được bên trong máy chủ.",
+    );
+
+    const payload = interaction.data.custom_id.slice(ROLE_PANEL_PREFIX.length);
+    const [action, arg1] = payload.split(":");
+
+    if (action === "home") {
+      return getMemberRolePanel({
         guildId,
         appPermissions: interaction.app_permissions,
         member,
       });
     }
 
-    if (subcommand.name === "clear") {
+    if (action === "clear_open") {
+      return buildMemberClearCard();
+    }
+
+    if (action === "clear") {
       return clearMemberRole({
         guildId,
         appPermissions: interaction.app_permissions,
         member,
-        target: parseClearTarget(getStringOption(subcommand.options, "target")),
+        target: parseClearTarget(arg1),
       });
     }
 
-    if (subcommand.name === "edit") {
-      const attachmentId = getIdOption(
-        subcommand.options,
-        "icon",
-        ApplicationCommandOptionType.Attachment,
-      );
-      const attachment = attachmentId
-        ? interaction.data.resolved?.attachments?.[attachmentId]
-        : undefined;
+    throw new ValidationError("Thao tác không được hỗ trợ.");
+  },
+};
 
-      if (attachmentId && !attachment) {
-        throw new NotFoundError("Không tìm thấy tệp ảnh đính kèm.");
-      }
+const roleEditModalHandler: BotModalHandler = {
+  prefix: ROLE_EDIT_MODAL_ID,
+  async execute(interaction) {
+    const { guildId, member } = requireGuildMember(
+      interaction,
+      "Thao tác này chỉ dùng được bên trong máy chủ.",
+    );
 
-      return customizeMemberRole({
-        guildId,
-        appId: interaction.application_id,
-        appPermissions: interaction.app_permissions,
-        member,
-        rawName: getStringOption(subcommand.options, "name"),
-        rawColor1: getStringOption(subcommand.options, "color1"),
-        rawColor2: getStringOption(subcommand.options, "color2"),
-        attachment,
-      });
-    }
+    const components = interaction.data.components;
+    const rawName = extractModalTextValue(components, "name");
+    const rawColor1 = extractModalTextValue(components, "color1");
+    const rawColor2 = extractModalTextValue(components, "color2");
+    const attachmentId = extractModalFileAttachmentId(components, "icon");
+    const attachment = attachmentId
+      ? interaction.data.resolved?.attachments?.[attachmentId]
+      : undefined;
 
-    throw new ValidationError("Lệnh phụ không được hỗ trợ.");
+    return customizeMemberRole({
+      guildId,
+      appId: interaction.application_id,
+      appPermissions: interaction.app_permissions,
+      member,
+      rawName,
+      rawColor1,
+      rawColor2,
+      attachment,
+    });
   },
 };
 
@@ -190,107 +217,146 @@ const roleAdminCommand: BotCommand = {
   definition: {
     name: "role-admin",
     type: ApplicationCommandType.ChatInput,
-    description: "Quản trị vai trò riêng vĩnh viễn, danh sách và đồng bộ (Quản trị viên)",
+    description: "Mở bảng quản trị vai trò riêng (Quản trị viên)",
     default_member_permissions: "0",
-    options: [
-      {
-        name: "grant",
-        type: ApplicationCommandOptionType.Subcommand,
-        description: "Cấp quyền giữ vai trò riêng vĩnh viễn cho thành viên",
-        options: [
-          {
-            name: "user",
-            type: ApplicationCommandOptionType.User,
-            description: "Thành viên được cấp quyền",
-            required: true,
-          },
-          {
-            name: "role",
-            type: ApplicationCommandOptionType.Role,
-            description: "Vai trò có sẵn của họ (bỏ trống nếu để họ tự tạo)",
-            required: false,
-          },
-        ],
-      },
-      {
-        name: "revoke",
-        type: ApplicationCommandOptionType.Subcommand,
-        description: "Gỡ quyền giữ vai trò riêng vĩnh viễn khỏi thành viên",
-        options: [
-          {
-            name: "user",
-            type: ApplicationCommandOptionType.User,
-            description: "Thành viên cần gỡ quyền",
-            required: true,
-          },
-        ],
-      },
-      {
-        name: "list",
-        type: ApplicationCommandOptionType.Subcommand,
-        description: "Xem danh sách vai trò riêng hiện tại (Booster & Vĩnh viễn)",
-        options: [
-          {
-            name: "filter",
-            type: ApplicationCommandOptionType.String,
-            description: "Lọc theo loại vai trò",
-            required: false,
-            choices: [
-              { name: "Tất cả", value: "all" },
-              { name: "Booster", value: "booster" },
-              { name: "Vĩnh viễn", value: "permanent" },
-            ],
-          },
-        ],
-      },
-      {
-        name: "sync",
-        type: ApplicationCommandOptionType.Subcommand,
-        description: "Chạy đồng bộ và dọn dẹp vai trò ngay lập tức",
-      },
-    ],
+    options: [],
   },
   async execute(interaction) {
-    const guildId = interaction.guild_id;
-    const member = interaction.member;
-    if (!guildId || !member) {
-      throw new PermissionError("Lệnh `/role-admin` chỉ sử dụng được bên trong máy chủ.");
+    const { member } = requireGuildMember(
+      interaction,
+      "Lệnh `/role-admin` chỉ sử dụng được bên trong máy chủ.",
+    );
+    return getRoleAdminPanel(member.permissions);
+  },
+};
+
+const listPaginationHandler: BotComponentHandler = {
+  prefix: LIST_COMPONENT_PREFIX,
+  async execute(interaction) {
+    const { guildId, member } = requireGuildMember(
+      interaction,
+      "Thao tác này chỉ dùng được bên trong máy chủ.",
+    );
+
+    const payload = interaction.data.custom_id.slice(LIST_COMPONENT_PREFIX.length);
+    const [rawFilter, rawPage, action] = payload.split(":");
+    const safePage = parsePositivePage(rawPage);
+    const filter = parseFilter(rawFilter);
+
+    if (action === "select") {
+      if (interaction.data.component_type !== ComponentType.StringSelect) {
+        throw new ValidationError("Thao tác chọn thành viên không hợp lệ.");
+      }
+      const targetUserId = interaction.data.values[0];
+      if (!targetUserId) {
+        throw new ValidationError("Vui lòng chọn một thành viên.");
+      }
+      return getMemberAdminDetailCard({
+        guildId,
+        invokerPermissions: member.permissions,
+        targetUserId,
+        returnFilter: filter,
+        returnPage: safePage,
+      });
     }
 
-    const subcommand = interaction.data.options?.[0];
-    if (!subcommand || subcommand.type !== ApplicationCommandOptionType.Subcommand) {
-      throw new ValidationError("Cú pháp lệnh không hợp lệ.");
+    return listCustomRolesCard({
+      guildId,
+      invokerPermissions: member.permissions,
+      filter,
+      page: safePage,
+    });
+  },
+};
+
+const adminPanelHandler: BotComponentHandler = {
+  prefix: ADMIN_PANEL_PREFIX,
+  async execute(interaction) {
+    const { guildId, member } = requireGuildMember(
+      interaction,
+      "Thao tác này chỉ dùng được bên trong máy chủ.",
+    );
+
+    const payload = interaction.data.custom_id.slice(ADMIN_PANEL_PREFIX.length);
+    const [action, arg1, arg2, arg3, arg4] = payload.split(":");
+
+    if (action === "home") {
+      return getRoleAdminPanel(member.permissions);
     }
 
-    if (subcommand.name === "list") {
+    if (action === "list") {
       return listCustomRolesCard({
         guildId,
         invokerPermissions: member.permissions,
-        filter: parseFilter(getStringOption(subcommand.options, "filter")),
+        filter: "all",
         page: 1,
       });
     }
 
-    if (subcommand.name === "sync") {
+    if (action === "sync") {
       return runManualRoleSync(member.permissions);
     }
 
-    const targetUserId = getIdOption(subcommand.options, "user", ApplicationCommandOptionType.User);
-    if (!targetUserId) {
-      throw new ValidationError("Vui lòng chọn thành viên.");
+    if (action === "grant_open") {
+      return buildGrantPanelCard(member.permissions);
     }
 
-    if (subcommand.name === "grant") {
+    if (action === "grant_user") {
+      if (interaction.data.component_type !== ComponentType.UserSelect) {
+        throw new ValidationError("Thao tác chọn thành viên không hợp lệ.");
+      }
+      return buildGrantPanelCard(
+        member.permissions,
+        interaction.data.values[0],
+        parseOptionalId(arg1),
+      );
+    }
+
+    if (action === "grant_role") {
+      if (interaction.data.component_type !== ComponentType.RoleSelect) {
+        throw new ValidationError("Thao tác chọn vai trò không hợp lệ.");
+      }
+      return buildGrantPanelCard(
+        member.permissions,
+        parseOptionalId(arg1),
+        interaction.data.values[0],
+      );
+    }
+
+    if (action === "grant_clear_role") {
+      return buildGrantPanelCard(member.permissions, parseOptionalId(arg1), undefined);
+    }
+
+    if (action === "grant_confirm") {
+      const targetUserId = parseOptionalId(arg1);
+      if (!targetUserId) {
+        throw new ValidationError("Vui lòng chọn thành viên trước khi xác nhận.");
+      }
       return grantPermanentRole({
         guildId,
         appPermissions: interaction.app_permissions,
         invokerPermissions: member.permissions,
         targetUserId,
-        targetRoleId: getIdOption(subcommand.options, "role", ApplicationCommandOptionType.Role),
+        targetRoleId: parseOptionalId(arg2),
       });
     }
 
-    if (subcommand.name === "revoke") {
+    if (action === "revoke_open") {
+      return buildRevokePanelCard(member.permissions);
+    }
+
+    if (action === "revoke_user") {
+      if (interaction.data.component_type !== ComponentType.UserSelect) {
+        throw new ValidationError("Thao tác chọn thành viên không hợp lệ.");
+      }
+      return buildRevokePanelCard(member.permissions, interaction.data.values[0]);
+    }
+
+    if (action === "revoke_confirm") {
+      const targetUserId = parseOptionalId(arg1);
+      if (!targetUserId) {
+        throw new ValidationError("Vui lòng chọn thành viên trước khi xác nhận.");
+      }
       return revokePermanentRole({
         guildId,
         invokerPermissions: member.permissions,
@@ -298,31 +364,44 @@ const roleAdminCommand: BotCommand = {
       });
     }
 
-    throw new ValidationError("Lệnh phụ không được hỗ trợ.");
-  },
-};
-
-const listPaginationHandler: BotComponentHandler = {
-  prefix: LIST_COMPONENT_PREFIX,
-  async execute(interaction) {
-    const guildId = interaction.guild_id;
-    const member = interaction.member;
-    if (!guildId || !member) {
-      throw new PermissionError("Thao tác này chỉ dùng được bên trong máy chủ.");
+    if (action === "detail") {
+      const targetUserId = parseOptionalId(arg1);
+      if (!targetUserId) {
+        throw new ValidationError("Thiếu thông tin thành viên.");
+      }
+      return getMemberAdminDetailCard({
+        guildId,
+        invokerPermissions: member.permissions,
+        targetUserId,
+        returnFilter: parseFilter(arg2),
+        returnPage: parsePositivePage(arg3),
+      });
     }
 
-    const payload = interaction.data.custom_id.slice(LIST_COMPONENT_PREFIX.length);
-    const [rawFilter, rawPage] = payload.split(":");
-    const page = Number.parseInt(rawPage ?? "1", 10);
+    if (action === "set_type") {
+      const targetUserId = parseOptionalId(arg1);
+      if (!targetUserId || (arg2 !== "permanent" && arg2 !== "booster")) {
+        throw new ValidationError("Thao tác đổi loại vai trò không hợp lệ.");
+      }
+      return switchMemberRoleType({
+        guildId,
+        appPermissions: interaction.app_permissions,
+        invokerPermissions: member.permissions,
+        targetUserId,
+        nextType: arg2,
+        returnFilter: parseFilter(arg3),
+        returnPage: parsePositivePage(arg4),
+      });
+    }
 
-    return listCustomRolesCard({
-      guildId,
-      invokerPermissions: member.permissions,
-      filter: parseFilter(rawFilter),
-      page: Number.isFinite(page) && page > 0 ? page : 1,
-    });
+    throw new ValidationError("Thao tác quản trị không được hỗ trợ.");
   },
 };
 
 export const boosterRoleCommands: BotCommand[] = [roleCommand, roleAdminCommand];
-export const boosterRoleComponents: BotComponentHandler[] = [listPaginationHandler];
+export const boosterRoleComponents: BotComponentHandler[] = [
+  rolePanelHandler,
+  listPaginationHandler,
+  adminPanelHandler,
+];
+export const boosterRoleModals: BotModalHandler[] = [roleEditModalHandler];

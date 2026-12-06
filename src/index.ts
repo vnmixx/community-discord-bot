@@ -7,12 +7,13 @@ import {
   type APIChatInputApplicationCommandInteraction,
   type APIInteraction,
   type APIMessageComponentInteraction,
+  type APIModalSubmitInteraction,
 } from "discord-api-types/v10";
 import { verifyKey } from "discord-interactions";
 import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { getEnv } from "./core/config/env.js";
-import { getCommand, getComponentHandler } from "./core/discord/registry.js";
+import { getCommand, getComponentHandler, getModalHandler } from "./core/discord/registry.js";
 import { errorCard, type InteractionReplyPayload } from "./core/discord/responses.js";
 import { editOriginalInteractionResponse } from "./core/discord/rest.js";
 import { AppError } from "./core/errors/app-error.js";
@@ -35,7 +36,10 @@ async function editSafe(
 }
 
 async function executeDeferredInteraction(
-  interaction: APIChatInputApplicationCommandInteraction | APIMessageComponentInteraction,
+  interaction:
+    | APIChatInputApplicationCommandInteraction
+    | APIMessageComponentInteraction
+    | APIModalSubmitInteraction,
   context: Omit<ErrorContext, "guildId" | "userId">,
   run: () => Promise<InteractionReplyPayload> | InteractionReplyPayload,
 ): Promise<void> {
@@ -79,6 +83,20 @@ async function processComponent(interaction: APIMessageComponentInteraction): Pr
     handler
       ? handler.execute(interaction)
       : errorCard("Thao tác không hợp lệ", "Nút bấm này không còn được hỗ trợ."),
+  );
+}
+
+/**
+ * Dispatches a modal submission interaction and edits the source message in place.
+ */
+async function processModal(interaction: APIModalSubmitInteraction): Promise<void> {
+  const customId = interaction.data.custom_id;
+  const handler = getModalHandler(customId);
+
+  await executeDeferredInteraction(interaction, { customId }, () =>
+    handler
+      ? handler.execute(interaction)
+      : errorCard("Biểu mẫu không hợp lệ", "Biểu mẫu này không còn được hỗ trợ."),
   );
 }
 
@@ -157,7 +175,39 @@ export function createApp(): Hono {
 
     if (interaction.type === InteractionType.MessageComponent) {
       const componentInteraction = interaction as APIMessageComponentInteraction;
+      const handler = getComponentHandler(componentInteraction.data.custom_id);
+      if (handler?.openModal) {
+        try {
+          const modalData = await handler.openModal(componentInteraction);
+          if (modalData) {
+            return c.json({
+              type: InteractionResponseType.Modal,
+              data: modalData,
+            });
+          }
+        } catch (error) {
+          const reply = await mapErrorToUserReply(error, {
+            customId: componentInteraction.data.custom_id,
+            guildId: componentInteraction.guild_id,
+            userId: componentInteraction.member?.user.id,
+          });
+          return c.json({
+            type: InteractionResponseType.UpdateMessage,
+            data: reply,
+          });
+        }
+      }
+
       waitUntil(processComponent(componentInteraction));
+
+      return c.json({
+        type: InteractionResponseType.DeferredMessageUpdate,
+      });
+    }
+
+    if (interaction.type === InteractionType.ModalSubmit) {
+      const modalInteraction = interaction as APIModalSubmitInteraction;
+      waitUntil(processModal(modalInteraction));
 
       return c.json({
         type: InteractionResponseType.DeferredMessageUpdate,

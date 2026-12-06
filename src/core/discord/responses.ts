@@ -12,8 +12,27 @@ export interface InteractionReplyPayload {
 }
 
 const COLOR_SUCCESS = 0x22c55e;
-const COLOR_INFO = 0x3b82f6;
+export const COLOR_INFO = 0x3b82f6;
 const COLOR_ERROR = 0xef4444;
+
+/**
+ * Wraps a list of Components V2 children inside a styled Container card.
+ */
+export function containerCard(
+  accentColor: number,
+  children: APIComponentInContainer[],
+): InteractionReplyPayload {
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    components: [
+      {
+        type: ComponentType.Container,
+        accent_color: accentColor,
+        components: children,
+      },
+    ],
+  };
+}
 
 export interface CardOptions {
   accentColor: number;
@@ -94,7 +113,7 @@ export function successCard(
 ): InteractionReplyPayload {
   return buildContainerCard({
     accentColor: COLOR_SUCCESS,
-    title: `✅ ${title}`,
+    title,
     body,
     thumbnailUrl,
     extraComponents,
@@ -114,7 +133,7 @@ export function infoCard(
 ): InteractionReplyPayload {
   return buildContainerCard({
     accentColor: COLOR_INFO,
-    title: `ℹ️ ${title}`,
+    title,
     body,
     thumbnailUrl,
     extraComponents,
@@ -125,10 +144,15 @@ export function infoCard(
 /**
  * Builds a red error Components V2 card.
  */
-export function errorCard(title: string, body: string): InteractionReplyPayload {
+export function errorCard(
+  title: string,
+  body: string,
+  extraComponents?: APIComponentInContainer[],
+): InteractionReplyPayload {
   return buildContainerCard({
     accentColor: COLOR_ERROR,
-    title: `❌ ${title}`,
+    title,
     body,
+    extraComponents,
   });
 }
