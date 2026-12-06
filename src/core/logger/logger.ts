@@ -1,3 +1,5 @@
+import { getEnv } from "../config/env.js";
+
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
 const LEVEL_PRIORITY: Record<LogLevel, number> = {
@@ -8,7 +10,7 @@ const LEVEL_PRIORITY: Record<LogLevel, number> = {
 };
 
 function getMinLogLevel(): LogLevel {
-  const raw = process.env.LOG_LEVEL?.trim().toLowerCase();
+  const raw = getEnv("LOG_LEVEL")?.toLowerCase();
   if (raw === "debug" || raw === "info" || raw === "warn" || raw === "error") {
     return raw;
   }
@@ -50,7 +52,7 @@ function emit(
   const normalizedMeta = serializeMeta(meta);
   const sink = level === "error" ? console.error : level === "warn" ? console.warn : console.log;
 
-  if (process.env.VERCEL) {
+  if (getEnv("VERCEL")) {
     sink(
       JSON.stringify({
         ts: new Date().toISOString(),

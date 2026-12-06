@@ -1,6 +1,7 @@
 import type { APIGuild, APIGuildMember, APIRole } from "discord-api-types/v10";
-import { env } from "../config/env.ts";
-import type { InteractionReplyPayload } from "./responses.ts";
+import { env } from "../config/env.js";
+import { sleep } from "../utils/sleep.js";
+import type { InteractionReplyPayload } from "./responses.js";
 
 const DISCORD_API_BASE = "https://discord.com/api/v10";
 
@@ -75,7 +76,7 @@ async function discordRequest<T>(
     const body = (await response.json().catch(() => null)) as { retry_after?: number } | null;
     const retryAfterSec = body?.retry_after ?? Number(response.headers.get("Retry-After") ?? "1");
     if (Number.isFinite(retryAfterSec) && retryAfterSec > 0 && retryAfterSec <= 5) {
-      await Bun.sleep(Math.ceil(retryAfterSec * 1000));
+      await sleep(Math.ceil(retryAfterSec * 1000));
       return discordRequest<T>(path, init, { auth, retriesLeft: retriesLeft - 1 });
     }
   }
@@ -261,7 +262,7 @@ export async function editOriginalInteractionResponse(
       if (!isUnknownWebhook || delayMs === undefined) {
         throw error;
       }
-      await Bun.sleep(delayMs);
+      await sleep(delayMs);
     }
   }
 }

@@ -1,6 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "bunVersion": "1.x",
+  "rewrites": [
+    {
+      "source": "/api/((?!schedules/).*)",
+      "destination": "/"
+    }
+  ],
   "functions": {
     "api/schedules/sync-roles.ts": {
       "experimentalTriggers": [{ "type": "schedule/v1beta" }]

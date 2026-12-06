@@ -5,18 +5,18 @@ import {
   type APIComponentInContainer,
   type APIRole,
 } from "discord-api-types/v10";
-import { env } from "../../core/config/env.ts";
+import { env } from "../../core/config/env.js";
 import {
   botCanManageRoles,
   findTargetRolePosition,
   userIsAdmin,
   userIsBooster,
-} from "../../core/discord/permissions.ts";
+} from "../../core/discord/permissions.js";
 import {
   infoCard,
   successCard,
   type InteractionReplyPayload,
-} from "../../core/discord/responses.ts";
+} from "../../core/discord/responses.js";
 import {
   addMemberRole,
   createGuildRole,
@@ -29,14 +29,13 @@ import {
   removeMemberRole,
   type CreateOrModifyRolePayload,
   type RoleColorsPayload,
-} from "../../core/discord/rest.ts";
+} from "../../core/discord/rest.js";
 import {
   ConflictError,
-  FeatureUnavailableError,
   NotFoundError,
   PermissionError,
   ValidationError,
-} from "../../core/errors/app-error.ts";
+} from "../../core/errors/app-error.js";
 import {
   fetchAttachmentAsDataUri,
   formatHexColor,
@@ -44,8 +43,8 @@ import {
   parseHexColor,
   validateRoleName,
   type AttachmentLike,
-} from "../../core/utils/validators.ts";
-import { runCustomRolesSync } from "./booster-roles.job.ts";
+} from "../../core/utils/validators.js";
+import { runCustomRolesSync } from "./booster-roles.job.js";
 import {
   deleteCustomRole,
   getCustomRole,
@@ -57,7 +56,7 @@ import {
   type CustomRoleRecord,
   type CustomRoleType,
   type RoleListFilter,
-} from "./booster-roles.repo.ts";
+} from "./booster-roles.repo.js";
 
 type RoleWithColors = APIRole & {
   colors?: {
@@ -131,6 +130,7 @@ function buildRoleReplyCard(
   title: string,
   kind: "success" | "info" = "success",
   roleType?: CustomRoleType,
+  notices?: string[],
 ): InteractionReplyPayload {
   const primary = role.colors?.primary_color ?? role.color;
   const secondary = role.colors?.secondary_color ?? null;
@@ -149,10 +149,14 @@ function buildRoleReplyCard(
 
   const description = lines.join("\n");
   const thumbnailUrl = getRoleIconUrl(role);
+  const extraComponents: APIComponentInContainer[] | undefined =
+    notices && notices.length > 0
+      ? [{ type: ComponentType.TextDisplay, content: notices.join("\n") }]
+      : undefined;
 
   return kind === "info"
-    ? infoCard(title, description, undefined, undefined, thumbnailUrl)
-    : successCard(title, description, undefined, undefined, thumbnailUrl);
+    ? infoCard(title, description, extraComponents, undefined, thumbnailUrl)
+    : successCard(title, description, extraComponents, undefined, thumbnailUrl);
 }
 
 /**
@@ -422,12 +426,10 @@ export async function customizeMemberRole(
     secondaryColor = parsed;
   }
 
-  const iconDataUri = input.attachment
-    ? await fetchAttachmentAsDataUri(input.attachment)
-    : undefined;
-
   const needsGradientFeature = typeof secondaryColor === "number";
-  const needsIconFeature = iconDataUri !== undefined;
+  const needsIconFeature = input.attachment !== undefined;
+  const skippedNotices: string[] = [];
+  let skipIcon = false;
 
   let roles: RoleWithColors[];
   if (needsGradientFeature || needsIconFeature) {
@@ -435,13 +437,15 @@ export async function customizeMemberRole(
     const features = new Set<string>(guild.features);
 
     if (needsGradientFeature && !features.has("ENHANCED_ROLE_COLORS")) {
-      throw new FeatureUnavailableError(
-        "Máy chủ chưa mở khóa tính năng **2 màu** (cần tối thiểu 3 Boost).",
+      secondaryColor = undefined;
+      skippedNotices.push(
+        "⚠️ Đã bỏ qua **màu thứ 2** (`color2`) vì máy chủ chưa mở khóa tính năng **2 màu**.",
       );
     }
     if (needsIconFeature && !features.has("ROLE_ICONS")) {
-      throw new FeatureUnavailableError(
-        "Máy chủ chưa đạt **Boost cấp 2** nên chưa dùng được ảnh biểu tượng cho vai trò.",
+      skipIcon = true;
+      skippedNotices.push(
+        "⚠️ Đã bỏ qua **ảnh biểu tượng** (`icon`) vì máy chủ chưa mở khóa tính năng **biểu tượng vai trò**.",
       );
     }
 
@@ -449,6 +453,9 @@ export async function customizeMemberRole(
   } else {
     roles = (await getGuildRoles(guildId)) as RoleWithColors[];
   }
+
+  const iconDataUri =
+    input.attachment && !skipIcon ? await fetchAttachmentAsDataUri(input.attachment) : undefined;
 
   const existingRole = record?.roleId ? roles.find((r) => r.id === record.roleId) : undefined;
 
@@ -506,7 +513,11 @@ export async function customizeMemberRole(
     });
 
     if (!hasChanges && !wasDetached) {
-      return buildRoleReplyCard(updatedRole, "Thông tin vai trò riêng của bạn", "info", roleType);
+      const title =
+        skippedNotices.length > 0
+          ? "Không có thay đổi nào được áp dụng"
+          : "Thông tin vai trò riêng của bạn";
+      return buildRoleReplyCard(updatedRole, title, "info", roleType, skippedNotices);
     }
 
     const title = hasChanges
@@ -515,7 +526,16 @@ export async function customizeMemberRole(
         : "Đã cập nhật vai trò riêng"
       : "Đã gắn lại vai trò riêng";
 
-    return buildRoleReplyCard(updatedRole, title, "success", roleType);
+    return buildRoleReplyCard(updatedRole, title, "success", roleType, skippedNotices);
+  }
+
+  if (
+    validatedName === undefined &&
+    colorsPayload === undefined &&
+    iconDataUri === undefined &&
+    skippedNotices.length > 0
+  ) {
+    return infoCard("Chưa áp dụng thay đổi nào", skippedNotices.join("\n"));
   }
 
   const defaultName =
@@ -549,7 +569,13 @@ export async function customizeMemberRole(
     detachedAt: null,
   });
 
-  return buildRoleReplyCard(newRole, "Đã tạo và gắn vai trò riêng", "success", roleType);
+  return buildRoleReplyCard(
+    newRole,
+    "Đã tạo và gắn vai trò riêng",
+    "success",
+    roleType,
+    skippedNotices,
+  );
 }
 
 /**

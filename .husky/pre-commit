@@ -1,2 +1,2 @@
-bunx lint-staged
-bun run typecheck
+pnpm exec lint-staged
+pnpm typecheck

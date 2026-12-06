@@ -1,6 +1,6 @@
 import { handleSchedule } from "@vercel/schedules";
-import { createLogger } from "../../src/core/logger/logger.ts";
-import { runCustomRolesSync } from "../../src/modules/booster-roles/booster-roles.job.ts";
+import { createLogger } from "../../src/core/logger/logger.js";
+import { runCustomRolesSync } from "../../src/modules/booster-roles/booster-roles.job.js";
 
 const log = createLogger("schedule");
 

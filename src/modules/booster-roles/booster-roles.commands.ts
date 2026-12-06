@@ -3,9 +3,9 @@ import {
   ApplicationCommandType,
   type APIApplicationCommandInteractionDataOption,
 } from "discord-api-types/v10";
-import type { BotCommand, BotComponentHandler } from "../../core/discord/types.ts";
-import { NotFoundError, PermissionError, ValidationError } from "../../core/errors/app-error.ts";
-import type { RoleListFilter } from "./booster-roles.repo.ts";
+import type { BotCommand, BotComponentHandler } from "../../core/discord/types.js";
+import { NotFoundError, PermissionError, ValidationError } from "../../core/errors/app-error.js";
+import type { RoleListFilter } from "./booster-roles.repo.js";
 import {
   clearMemberRole,
   customizeMemberRole,
@@ -16,7 +16,7 @@ import {
   revokePermanentRole,
   runManualRoleSync,
   type ClearTarget,
-} from "./booster-roles.service.ts";
+} from "./booster-roles.service.js";
 
 function getStringOption(
   options: APIApplicationCommandInteractionDataOption[] | undefined,

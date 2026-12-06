@@ -1,8 +1,8 @@
-import { errorCard, type InteractionReplyPayload } from "../discord/responses.ts";
-import { DiscordApiError } from "../discord/rest.ts";
-import { createLogger } from "../logger/logger.ts";
-import { AppError } from "./app-error.ts";
-import { notifyCriticalError } from "./error-notifier.ts";
+import { errorCard, type InteractionReplyPayload } from "../discord/responses.js";
+import { DiscordApiError } from "../discord/rest.js";
+import { createLogger } from "../logger/logger.js";
+import { AppError } from "./app-error.js";
+import { notifyCriticalError } from "./error-notifier.js";
 
 const log = createLogger("error-handler");
 

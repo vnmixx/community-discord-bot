@@ -1,4 +1,4 @@
-import { ValidationError } from "../errors/app-error.ts";
+import { ValidationError } from "../errors/app-error.js";
 
 const HEX_COLOR_REGEX = /^#?([0-9a-fA-F]{6})$/;
 const MAX_ICON_BYTES = 256 * 1024;
@@ -87,6 +87,16 @@ export function getBlockedRoleNameReason(
   return null;
 }
 
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
 /**
  * Downloads a Discord attachment image and encodes it as a base64 Data URI for role icons.
  */
@@ -110,6 +120,6 @@ export async function fetchAttachmentAsDataUri(attachment: AttachmentLike): Prom
     throw new ValidationError("Ảnh biểu tượng vượt quá giới hạn 256 KB của Discord.");
   }
 
-  const base64 = Buffer.from(arrayBuffer).toString("base64");
+  const base64 = arrayBufferToBase64(arrayBuffer);
   return `data:${mimeType};base64,${base64}`;
 }

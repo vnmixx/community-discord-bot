@@ -1,8 +1,8 @@
 import {
   boosterRoleCommands,
   boosterRoleComponents,
-} from "../../modules/booster-roles/booster-roles.commands.ts";
-import type { BotCommand, BotComponentHandler, CommandDefinition } from "./types.ts";
+} from "../../modules/booster-roles/booster-roles.commands.js";
+import type { BotCommand, BotComponentHandler, CommandDefinition } from "./types.js";
 
 // Register each feature module's commands and component handlers here.
 const registeredCommands: BotCommand[] = [...boosterRoleCommands];

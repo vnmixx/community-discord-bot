@@ -1,6 +1,6 @@
 import { drizzle } from "drizzle-orm/libsql";
-import { env } from "../core/config/env.ts";
-import { relations } from "./relations.ts";
+import { env } from "../core/config/env.js";
+import { relations } from "./relations.js";
 
 export const db = drizzle({
   connection: {

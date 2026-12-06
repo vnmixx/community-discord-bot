@@ -3,7 +3,7 @@ import type {
   APIMessageComponentInteraction,
   ApplicationCommandType,
 } from "discord-api-types/v10";
-import type { InteractionReplyPayload } from "./responses.ts";
+import type { InteractionReplyPayload } from "./responses.js";
 
 export interface CommandDefinition {
   name: string;

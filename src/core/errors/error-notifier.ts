@@ -1,5 +1,5 @@
-import { env } from "../config/env.ts";
-import { createLogger } from "../logger/logger.ts";
+import { env } from "../config/env.js";
+import { createLogger } from "../logger/logger.js";
 
 const log = createLogger("error-notifier");
 const MAX_STACK_LENGTH = 900;

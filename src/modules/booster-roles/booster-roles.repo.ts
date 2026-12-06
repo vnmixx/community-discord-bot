@@ -1,6 +1,6 @@
 import { and, count, desc, eq, sql } from "drizzle-orm";
-import { db } from "../../db/client.ts";
-import { customRoles, type CustomRoleRecord, type CustomRoleType } from "./booster-roles.schema.ts";
+import { db } from "../../db/client.js";
+import { customRoles, type CustomRoleRecord, type CustomRoleType } from "./booster-roles.schema.js";
 
 export type { CustomRoleRecord, CustomRoleType };
 

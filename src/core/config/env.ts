@@ -1,5 +1,13 @@
+/**
+ * Reads a trimmed runtime environment variable without assuming ambient Node types.
+ */
+export function getEnv(name: string): string | undefined {
+  const runtime = globalThis as { process?: { env?: Record<string, string | undefined> } };
+  return runtime.process?.env?.[name]?.trim() || undefined;
+}
+
 function requireEnv(name: string): string {
-  const value = process.env[name]?.trim();
+  const value = getEnv(name);
   if (!value) {
     throw new Error(`Missing required environment variable: ${name}`);
   }
@@ -20,24 +28,24 @@ export const env = {
     return requireEnv("DISCORD_BOT_TOKEN");
   },
   get discordGuildId(): string {
-    const guildId = (process.env.DISCORD_GUILD_ID ?? process.env.DISCORD_DEV_GUILD_ID)?.trim();
+    const guildId = getEnv("DISCORD_GUILD_ID") ?? getEnv("DISCORD_DEV_GUILD_ID");
     if (!guildId) {
       throw new Error("Missing required environment variable: DISCORD_GUILD_ID");
     }
     return guildId;
   },
   get tursoDatabaseUrl(): string {
-    return process.env.TURSO_DATABASE_URL?.trim() || "file:local.db";
+    return getEnv("TURSO_DATABASE_URL") || "file:local.db";
   },
   get tursoAuthToken(): string | undefined {
-    return process.env.TURSO_AUTH_TOKEN?.trim() || undefined;
+    return getEnv("TURSO_AUTH_TOKEN");
   },
   get roleGracePeriodMs(): number {
-    const days = Number(process.env.ROLE_GRACE_DAYS ?? "7");
+    const days = Number(getEnv("ROLE_GRACE_DAYS") ?? "7");
     const validDays = Number.isFinite(days) && days >= 0 ? days : 7;
     return validDays * 24 * 60 * 60 * 1000;
   },
   get errorWebhookUrl(): string | undefined {
-    return process.env.ERROR_WEBHOOK_URL?.trim() || undefined;
+    return getEnv("ERROR_WEBHOOK_URL");
   },
 };

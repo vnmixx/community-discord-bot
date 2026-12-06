@@ -1,1 +1,1 @@
-export * from "../../modules/booster-roles/booster-roles.schema.ts";
+export * from "../../modules/booster-roles/booster-roles.schema.js";

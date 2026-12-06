@@ -1,5 +1,5 @@
-import { env } from "../../core/config/env.ts";
-import { userIsBooster } from "../../core/discord/permissions.ts";
+import { env } from "../../core/config/env.js";
+import { userIsBooster } from "../../core/discord/permissions.js";
 import {
   addMemberRole,
   deleteGuildRole,
@@ -7,9 +7,10 @@ import {
   getGuildMember,
   getGuildRoles,
   removeMemberRole,
-} from "../../core/discord/rest.ts";
-import { notifyCriticalError } from "../../core/errors/error-notifier.ts";
-import { createLogger } from "../../core/logger/logger.ts";
+} from "../../core/discord/rest.js";
+import { notifyCriticalError } from "../../core/errors/error-notifier.js";
+import { createLogger } from "../../core/logger/logger.js";
+import { sleep } from "../../core/utils/sleep.js";
 
 const log = createLogger("sync-roles-job");
 import {
@@ -17,7 +18,7 @@ import {
   listBoosterRolesForSync,
   markDetached,
   markRestored,
-} from "./booster-roles.repo.ts";
+} from "./booster-roles.repo.js";
 
 const API_PACE_DELAY_MS = 50;
 
@@ -112,7 +113,7 @@ export async function runCustomRolesSync(): Promise<SyncSummary> {
         summary.deleted += 1;
       }
 
-      await Bun.sleep(API_PACE_DELAY_MS);
+      await sleep(API_PACE_DELAY_MS);
     } catch (error) {
       summary.errors += 1;
       log.error("Failed to sync custom role record", {

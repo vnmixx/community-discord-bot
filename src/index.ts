@@ -11,13 +11,14 @@ import {
 import { verifyKey } from "discord-interactions";
 import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { getCommand, getComponentHandler } from "./core/discord/registry.ts";
-import { errorCard, type InteractionReplyPayload } from "./core/discord/responses.ts";
-import { editOriginalInteractionResponse } from "./core/discord/rest.ts";
-import { AppError } from "./core/errors/app-error.ts";
-import { mapErrorToUserReply } from "./core/errors/error-handler.ts";
-import { notifyCriticalError } from "./core/errors/error-notifier.ts";
-import { createLogger } from "./core/logger/logger.ts";
+import { getEnv } from "./core/config/env.js";
+import { getCommand, getComponentHandler } from "./core/discord/registry.js";
+import { errorCard, type InteractionReplyPayload } from "./core/discord/responses.js";
+import { editOriginalInteractionResponse } from "./core/discord/rest.js";
+import { AppError } from "./core/errors/app-error.js";
+import { mapErrorToUserReply } from "./core/errors/error-handler.js";
+import { notifyCriticalError } from "./core/errors/error-notifier.js";
+import { createLogger } from "./core/logger/logger.js";
 
 const log = createLogger("http");
 
@@ -117,7 +118,7 @@ export function createApp(): Hono {
 
   app.post("/api/interactions", async (c) => {
     log.debug("Incoming interactions POST");
-    const publicKey = process.env.DISCORD_PUBLIC_KEY?.trim();
+    const publicKey = getEnv("DISCORD_PUBLIC_KEY");
     if (!publicKey) {
       return c.json({ error: "Missing DISCORD_PUBLIC_KEY" }, 500);
     }
@@ -171,3 +172,7 @@ export function createApp(): Hono {
 
   return app;
 }
+
+const app = createApp();
+
+export default app;

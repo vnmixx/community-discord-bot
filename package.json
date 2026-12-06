@@ -4,18 +4,19 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun --hot api/index.ts",
+    "dev": "node --env-file=.env.local --watch --import tsx scripts/dev.ts",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
-    "db:push": "drizzle-kit push",
-    "db:push:prod": "bun --env-file=.env.production x drizzle-kit push",
+    "db:push": "node --env-file=.env.local node_modules/drizzle-kit/bin.cjs push",
+    "db:push:prod": "node --env-file=.env.production node_modules/drizzle-kit/bin.cjs push",
     "db:generate": "drizzle-kit generate",
     "db:studio": "drizzle-kit studio",
-    "commands:register": "bun run scripts/register-commands.ts",
-    "commands:register:prod": "bun --env-file=.env.production run scripts/register-commands.ts",
+    "commands:register": "node --env-file=.env.local --import tsx scripts/register-commands.ts",
+    "commands:register:prod": "node --env-file=.env.production --import tsx scripts/register-commands.ts",
+    "commands:clear": "node --env-file=.env.local --import tsx scripts/register-commands.ts --clear",
     "prepare": "husky"
   },
   "dependencies": {
@@ -28,12 +29,14 @@
     "hono": "^4.13.23"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.5",
+    "@hono/node-server": "^2.1.11",
+    "@types/node": "^26.6.11",
     "drizzle-kit": "^1.0.0-rc.6",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.3",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   },
   "lint-staged": {

@@ -3,10 +3,7 @@
   "plugins": ["typescript"],
   "env": {
     "es2022": true,
-    "bun": true
-  },
-  "globals": {
-    "Bun": "readonly"
+    "node": true
   },
   "rules": {
     "eqeqeq": "error"
