@@ -28,6 +28,13 @@ export interface AttachmentLike {
   url: string;
   content_type?: string;
   size: number;
+  filename?: string;
+}
+
+export interface DownloadedImageAttachment {
+  data: ArrayBuffer;
+  contentType: string;
+  filename: string;
 }
 
 /**
@@ -99,28 +106,76 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
 }
 
 /**
- * Downloads a Discord attachment image and encodes it as a base64 Data URI for role icons.
+ * Downloads and validates any Discord attachment against a maximum byte size limit.
  */
-export async function fetchAttachmentAsDataUri(attachment: AttachmentLike): Promise<string> {
-  const mimeType = attachment.content_type?.split(";")[0]?.trim().toLowerCase();
-  if (!mimeType || !ALLOWED_ICON_MIME_TYPES.has(mimeType)) {
-    throw new ValidationError("Chỉ hỗ trợ ảnh PNG, JPEG hoặc WebP cho biểu tượng vai trò.");
-  }
-
-  if (attachment.size > MAX_ICON_BYTES) {
-    throw new ValidationError("Ảnh biểu tượng vượt quá giới hạn 256 KB của Discord.");
+export async function fetchDiscordAttachment(
+  attachment: AttachmentLike,
+  options: {
+    maxBytes: number;
+    tooLargeMessage: string;
+  },
+): Promise<DownloadedImageAttachment> {
+  if (attachment.size > options.maxBytes) {
+    throw new ValidationError(options.tooLargeMessage);
   }
 
   const response = await fetch(attachment.url);
   if (!response.ok) {
-    throw new ValidationError(`Không thể tải ảnh từ Discord CDN (HTTP ${response.status}).`);
+    throw new ValidationError(`Không thể tải tệp từ Discord CDN (HTTP ${response.status}).`);
   }
 
-  const arrayBuffer = await response.arrayBuffer();
-  if (arrayBuffer.byteLength > MAX_ICON_BYTES) {
-    throw new ValidationError("Ảnh biểu tượng vượt quá giới hạn 256 KB của Discord.");
+  const data = await response.arrayBuffer();
+  if (data.byteLength > options.maxBytes) {
+    throw new ValidationError(options.tooLargeMessage);
   }
 
-  const base64 = arrayBufferToBase64(arrayBuffer);
-  return `data:${mimeType};base64,${base64}`;
+  const contentType =
+    attachment.content_type?.split(";")[0]?.trim().toLowerCase() || "application/octet-stream";
+  const rawName = attachment.filename?.trim() || "attachment";
+  const safeName = rawName.replace(/[^a-zA-Z0-9._-]/g, "_").replace(/^_+|_+$/g, "");
+  const filename = safeName.length > 0 ? safeName : "attachment";
+
+  return {
+    data,
+    contentType,
+    filename,
+  };
+}
+
+/**
+ * Downloads and validates an image attachment against allowed MIME types and byte size limits.
+ */
+export async function fetchImageAttachment(
+  attachment: AttachmentLike,
+  options: {
+    allowedMimeTypes: Set<string>;
+    maxBytes: number;
+    invalidTypeMessage: string;
+    tooLargeMessage: string;
+  },
+): Promise<DownloadedImageAttachment> {
+  const mimeType = attachment.content_type?.split(";")[0]?.trim().toLowerCase();
+  if (!mimeType || !options.allowedMimeTypes.has(mimeType)) {
+    throw new ValidationError(options.invalidTypeMessage);
+  }
+
+  return fetchDiscordAttachment(attachment, {
+    maxBytes: options.maxBytes,
+    tooLargeMessage: options.tooLargeMessage,
+  });
+}
+
+/**
+ * Downloads a Discord attachment image and encodes it as a base64 Data URI for role icons.
+ */
+export async function fetchAttachmentAsDataUri(attachment: AttachmentLike): Promise<string> {
+  const downloaded = await fetchImageAttachment(attachment, {
+    allowedMimeTypes: ALLOWED_ICON_MIME_TYPES,
+    maxBytes: MAX_ICON_BYTES,
+    invalidTypeMessage: "Chỉ hỗ trợ ảnh PNG, JPEG hoặc WebP cho biểu tượng vai trò.",
+    tooLargeMessage: "Ảnh biểu tượng vượt quá giới hạn 256 KB của Discord.",
+  });
+
+  const base64 = arrayBufferToBase64(downloaded.data);
+  return `data:${downloaded.contentType};base64,${base64}`;
 }

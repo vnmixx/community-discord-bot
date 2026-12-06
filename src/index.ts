@@ -1,11 +1,13 @@
 import { waitUntil } from "@vercel/functions";
 import {
   ApplicationCommandType,
+  ComponentType,
   InteractionResponseType,
   InteractionType,
   MessageFlags,
   type APIChatInputApplicationCommandInteraction,
   type APIInteraction,
+  type APIMessageApplicationCommandInteraction,
   type APIMessageComponentInteraction,
   type APIModalSubmitInteraction,
 } from "discord-api-types/v10";
@@ -14,8 +16,12 @@ import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { getEnv } from "./core/config/env.js";
 import { getCommand, getComponentHandler, getModalHandler } from "./core/discord/registry.js";
+import type { AnyBotCommand, BotCommand, BotMessageCommand } from "./core/discord/types.js";
 import { errorCard, type InteractionReplyPayload } from "./core/discord/responses.js";
-import { editOriginalInteractionResponse } from "./core/discord/rest.js";
+import {
+  deleteOriginalInteractionResponse,
+  editOriginalInteractionResponse,
+} from "./core/discord/rest.js";
 import { AppError } from "./core/errors/app-error.js";
 import { mapErrorToUserReply, type ErrorContext } from "./core/errors/error-handler.js";
 import { notifyCriticalError } from "./core/errors/error-notifier.js";
@@ -35,15 +41,24 @@ async function editSafe(
   }
 }
 
+async function deleteSafe(appId: string, token: string): Promise<void> {
+  try {
+    await deleteOriginalInteractionResponse(appId, token);
+  } catch (deleteError) {
+    log.error("Failed to delete original interaction response", { err: deleteError });
+  }
+}
+
 async function executeDeferredInteraction(
   interaction:
     | APIChatInputApplicationCommandInteraction
+    | APIMessageApplicationCommandInteraction
     | APIMessageComponentInteraction
     | APIModalSubmitInteraction,
   context: Omit<ErrorContext, "guildId" | "userId">,
-  run: () => Promise<InteractionReplyPayload> | InteractionReplyPayload,
+  run: () => Promise<InteractionReplyPayload | null> | InteractionReplyPayload | null,
 ): Promise<void> {
-  let reply: InteractionReplyPayload;
+  let reply: InteractionReplyPayload | null;
   try {
     reply = await run();
   } catch (error) {
@@ -54,22 +69,63 @@ async function executeDeferredInteraction(
     });
   }
 
+  if (reply === null) {
+    await deleteSafe(interaction.application_id, interaction.token);
+    return;
+  }
+
   await editSafe(interaction.application_id, interaction.token, reply);
+}
+
+function isMessageCommand(cmd: AnyBotCommand): cmd is BotMessageCommand {
+  return cmd.definition.type === ApplicationCommandType.Message;
+}
+
+function isChatInputCommand(cmd: AnyBotCommand): cmd is BotCommand {
+  return cmd.definition.type === ApplicationCommandType.ChatInput;
+}
+
+function extractReplyText(reply: InteractionReplyPayload): string {
+  const container = reply.components[0];
+  if (container && container.type === ComponentType.Container) {
+    const first = container.components[0];
+    if (first && first.type === ComponentType.TextDisplay) {
+      return `⚠️ ${first.content.replace(/^###\s+/, "**").replace("\n", "**\n")}`;
+    }
+  }
+  return "⚠️ Không thể thực hiện thao tác này.";
+}
+
+function respondSyncEphemeralError(reply: InteractionReplyPayload) {
+  return {
+    type: InteractionResponseType.ChannelMessageWithSource,
+    data: {
+      content: extractReplyText(reply),
+      flags: MessageFlags.Ephemeral,
+    },
+  };
 }
 
 /**
  * Dispatches an application command in the background and edits the deferred response.
  */
 async function processCommand(
-  interaction: APIChatInputApplicationCommandInteraction,
+  interaction: APIChatInputApplicationCommandInteraction | APIMessageApplicationCommandInteraction,
 ): Promise<void> {
-  const command = getCommand(interaction.data.name);
+  const command = getCommand(interaction.data.name, interaction.data.type);
 
-  await executeDeferredInteraction(interaction, { commandName: interaction.data.name }, () =>
-    command
-      ? command.execute(interaction)
-      : errorCard("Lệnh không hợp lệ", "Lệnh này hiện không được hỗ trợ."),
-  );
+  await executeDeferredInteraction(interaction, { commandName: interaction.data.name }, () => {
+    if (!command) {
+      return errorCard("Lệnh không hợp lệ", "Lệnh này hiện không được hỗ trợ.");
+    }
+    if (isMessageCommand(command) && interaction.data.type === ApplicationCommandType.Message) {
+      return command.execute(interaction as APIMessageApplicationCommandInteraction);
+    }
+    if (isChatInputCommand(command) && interaction.data.type === ApplicationCommandType.ChatInput) {
+      return command.execute(interaction as APIChatInputApplicationCommandInteraction);
+    }
+    return errorCard("Lệnh không hợp lệ", "Loại lệnh này không khớp với trình xử lý.");
+  });
 }
 
 /**
@@ -160,10 +216,42 @@ export function createApp(): Hono {
 
     if (
       interaction.type === InteractionType.ApplicationCommand &&
-      interaction.data.type === ApplicationCommandType.ChatInput
+      (interaction.data.type === ApplicationCommandType.ChatInput ||
+        interaction.data.type === ApplicationCommandType.Message)
     ) {
-      const chatInteraction = interaction as APIChatInputApplicationCommandInteraction;
-      waitUntil(processCommand(chatInteraction));
+      const appInteraction = interaction as
+        | APIChatInputApplicationCommandInteraction
+        | APIMessageApplicationCommandInteraction;
+      const command = getCommand(appInteraction.data.name, appInteraction.data.type);
+
+      if (command?.openModal) {
+        try {
+          const modalData =
+            isMessageCommand(command) && appInteraction.data.type === ApplicationCommandType.Message
+              ? await command.openModal(appInteraction as APIMessageApplicationCommandInteraction)
+              : isChatInputCommand(command) &&
+                  appInteraction.data.type === ApplicationCommandType.ChatInput
+                ? await command.openModal(
+                    appInteraction as APIChatInputApplicationCommandInteraction,
+                  )
+                : null;
+          if (modalData) {
+            return c.json({
+              type: InteractionResponseType.Modal,
+              data: modalData,
+            });
+          }
+        } catch (error) {
+          const reply = await mapErrorToUserReply(error, {
+            commandName: appInteraction.data.name,
+            guildId: appInteraction.guild_id,
+            userId: appInteraction.member?.user.id,
+          });
+          return c.json(respondSyncEphemeralError(reply));
+        }
+      }
+
+      waitUntil(processCommand(appInteraction));
 
       return c.json({
         type: InteractionResponseType.DeferredChannelMessageWithSource,
@@ -191,6 +279,9 @@ export function createApp(): Hono {
             guildId: componentInteraction.guild_id,
             userId: componentInteraction.member?.user.id,
           });
+          if (handler.modalErrorReply === "ephemeral_message") {
+            return c.json(respondSyncEphemeralError(reply));
+          }
           return c.json({
             type: InteractionResponseType.UpdateMessage,
             data: reply,
@@ -207,7 +298,17 @@ export function createApp(): Hono {
 
     if (interaction.type === InteractionType.ModalSubmit) {
       const modalInteraction = interaction as APIModalSubmitInteraction;
+      const handler = getModalHandler(modalInteraction.data.custom_id);
       waitUntil(processModal(modalInteraction));
+
+      if (handler?.deferType === "channel_ephemeral") {
+        return c.json({
+          type: InteractionResponseType.DeferredChannelMessageWithSource,
+          data: {
+            flags: MessageFlags.Ephemeral,
+          },
+        });
+      }
 
       return c.json({
         type: InteractionResponseType.DeferredMessageUpdate,

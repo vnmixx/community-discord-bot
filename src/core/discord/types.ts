@@ -1,5 +1,6 @@
 import type {
   APIChatInputApplicationCommandInteraction,
+  APIMessageApplicationCommandInteraction,
   APIMessageComponentInteraction,
   APIModalInteractionResponseCallbackData,
   APIModalSubmitInteraction,
@@ -15,15 +16,39 @@ export interface CommandDefinition {
   options: unknown[];
 }
 
+export interface MessageCommandDefinition {
+  name: string;
+  type: ApplicationCommandType.Message;
+  default_member_permissions: string | null;
+}
+
+export type AnyCommandDefinition = CommandDefinition | MessageCommandDefinition;
+
 export interface BotCommand {
   definition: CommandDefinition;
+  openModal?: (
+    interaction: APIChatInputApplicationCommandInteraction,
+  ) => Promise<APIModalInteractionResponseCallbackData | null>;
   execute: (
     interaction: APIChatInputApplicationCommandInteraction,
   ) => Promise<InteractionReplyPayload>;
 }
 
+export interface BotMessageCommand {
+  definition: MessageCommandDefinition;
+  openModal?: (
+    interaction: APIMessageApplicationCommandInteraction,
+  ) => Promise<APIModalInteractionResponseCallbackData | null>;
+  execute: (
+    interaction: APIMessageApplicationCommandInteraction,
+  ) => Promise<InteractionReplyPayload>;
+}
+
+export type AnyBotCommand = BotCommand | BotMessageCommand;
+
 export interface BotComponentHandler {
   prefix: string;
+  modalErrorReply?: "update_message" | "ephemeral_message";
   openModal?: (
     interaction: APIMessageComponentInteraction,
   ) => Promise<APIModalInteractionResponseCallbackData | null>;
@@ -32,5 +57,6 @@ export interface BotComponentHandler {
 
 export interface BotModalHandler {
   prefix: string;
-  execute: (interaction: APIModalSubmitInteraction) => Promise<InteractionReplyPayload>;
+  deferType?: "message_update" | "channel_ephemeral";
+  execute: (interaction: APIModalSubmitInteraction) => Promise<InteractionReplyPayload | null>;
 }

@@ -1,4 +1,10 @@
-import type { APIGuild, APIGuildMember, APIRole } from "discord-api-types/v10";
+import type {
+  APIChannel,
+  APIGuild,
+  APIGuildMember,
+  APIMessage,
+  APIRole,
+} from "discord-api-types/v10";
 import { env } from "../config/env.js";
 import { sleep } from "../utils/sleep.js";
 import type { InteractionReplyPayload } from "./responses.js";
@@ -48,7 +54,13 @@ export class DiscordApiError extends Error {
    * Returns true when the requested Discord resource no longer exists.
    */
   isUnknownResource(): boolean {
-    return this.status === 404 || this.code === 10011 || this.code === 10007;
+    return (
+      this.status === 404 ||
+      this.code === 10003 ||
+      this.code === 10007 ||
+      this.code === 10008 ||
+      this.code === 10011
+    );
   }
 }
 
@@ -67,7 +79,7 @@ async function discordRequest<T>(
   if (auth) {
     headers.set("Authorization", `Bot ${env.discordBotToken}`);
   }
-  if (init.body !== undefined && !headers.has("Content-Type")) {
+  if (init.body !== undefined && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
@@ -223,6 +235,176 @@ export async function removeMemberRole(
   }
 }
 
+export interface UploadFilePayload {
+  filename: string;
+  data: ArrayBuffer;
+  contentType: string;
+}
+
+export interface DiscordMessagePayload {
+  content?: string;
+  flags?: number;
+  components?: unknown[];
+  message_reference?: {
+    message_id: string;
+    channel_id?: string;
+    fail_if_not_exists?: boolean;
+  };
+  allowed_mentions?: {
+    parse?: string[];
+    users?: string[];
+    roles?: string[];
+    replied_user?: boolean;
+  };
+  attachments?: Array<{ id: number; filename: string }>;
+}
+
+export interface CreateForumThreadPayload {
+  name: string;
+  applied_tags?: string[];
+  message: DiscordMessagePayload;
+}
+
+function buildMessageRequestBody(
+  payload: DiscordMessagePayload,
+  files?: UploadFilePayload[],
+  wrapForumPayload?: Omit<CreateForumThreadPayload, "message">,
+): BodyInit {
+  if (!files || files.length === 0) {
+    return JSON.stringify(wrapForumPayload ? { ...wrapForumPayload, message: payload } : payload);
+  }
+
+  const attachments = files.map((file, index) => ({
+    id: index,
+    filename: file.filename,
+  }));
+
+  const fullPayload = wrapForumPayload
+    ? { ...wrapForumPayload, message: { ...payload, attachments } }
+    : { ...payload, attachments };
+
+  const formData = new FormData();
+  formData.append("payload_json", JSON.stringify(fullPayload));
+  files.forEach((file, index) => {
+    formData.append(
+      `files[${index}]`,
+      new Blob([file.data], { type: file.contentType }),
+      file.filename,
+    );
+  });
+  return formData;
+}
+
+/**
+ * Fetches metadata for a Discord channel or thread (including Forum available_tags).
+ */
+export async function getChannel(channelId: string): Promise<APIChannel> {
+  return discordRequest<APIChannel>(`/channels/${channelId}`);
+}
+
+/**
+ * Updates channel or thread properties (e.g. locking, pinning, or updating applied_tags).
+ */
+export async function modifyChannel(
+  channelId: string,
+  payload: {
+    name?: string;
+    locked?: boolean;
+    flags?: number;
+    applied_tags?: string[];
+  },
+): Promise<APIChannel> {
+  return discordRequest<APIChannel>(`/channels/${channelId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+/**
+ * Fetches a single message from a channel, or returns null if deleted.
+ */
+export async function getChannelMessage(
+  channelId: string,
+  messageId: string,
+): Promise<APIMessage | null> {
+  try {
+    return await discordRequest<APIMessage>(`/channels/${channelId}/messages/${messageId}`);
+  } catch (error) {
+    if (error instanceof DiscordApiError && error.isUnknownResource()) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Posts a new message (plain text or Components V2, optionally with uploaded files) to a channel or thread.
+ */
+export async function createMessage(
+  channelId: string,
+  payload: DiscordMessagePayload,
+  files?: UploadFilePayload[],
+): Promise<APIMessage> {
+  return discordRequest<APIMessage>(`/channels/${channelId}/messages`, {
+    method: "POST",
+    body: buildMessageRequestBody(payload, files),
+  });
+}
+
+/**
+ * Edits an existing bot message in a channel or thread.
+ */
+export async function editMessage(
+  channelId: string,
+  messageId: string,
+  payload: DiscordMessagePayload,
+): Promise<APIMessage> {
+  return discordRequest<APIMessage>(`/channels/${channelId}/messages/${messageId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+/**
+ * Creates a new post (thread) inside a Discord Forum channel.
+ */
+export async function createForumThread(
+  forumChannelId: string,
+  payload: CreateForumThreadPayload,
+  files?: UploadFilePayload[],
+): Promise<APIChannel> {
+  return discordRequest<APIChannel>(`/channels/${forumChannelId}/threads`, {
+    method: "POST",
+    body: buildMessageRequestBody(payload.message, files, {
+      name: payload.name,
+      ...(payload.applied_tags ? { applied_tags: payload.applied_tags } : {}),
+    }),
+  });
+}
+
+/**
+ * Opens a DM channel with a user and sends a message to them.
+ * Returns false if the user has DMs disabled (50007 / 403), instead of throwing.
+ */
+export async function sendDirectMessage(
+  userId: string,
+  payload: DiscordMessagePayload,
+): Promise<boolean> {
+  try {
+    const dmChannel = await discordRequest<APIChannel>("/users/@me/channels", {
+      method: "POST",
+      body: JSON.stringify({ recipient_id: userId }),
+    });
+    await createMessage(dmChannel.id, payload);
+    return true;
+  } catch (error) {
+    if (error instanceof DiscordApiError && (error.status === 403 || error.code === 50007)) {
+      return false;
+    }
+    throw error;
+  }
+}
+
 /**
  * Overwrites all guild-scoped slash commands for an application.
  */
@@ -237,27 +419,12 @@ export async function putGuildCommands(
   });
 }
 
-/**
- * Edits the deferred original response of an interaction using its webhook token.
- * Retries briefly on 10015 (Unknown Webhook) in case the PATCH beats Discord processing the type-5 ack.
- */
-export async function editOriginalInteractionResponse(
-  appId: string,
-  interactionToken: string,
-  payload: InteractionReplyPayload,
-): Promise<void> {
+async function withWebhookRetry(fn: () => Promise<void>): Promise<void> {
   const retryDelaysMs = [300, 600, 1000];
 
   for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
     try {
-      await discordRequest<unknown>(
-        `/webhooks/${appId}/${interactionToken}/messages/@original`,
-        {
-          method: "PATCH",
-          body: JSON.stringify(payload),
-        },
-        { auth: false },
-      );
+      await fn();
       return;
     } catch (error) {
       const delayMs = retryDelaysMs[attempt];
@@ -269,4 +436,43 @@ export async function editOriginalInteractionResponse(
       await sleep(delayMs);
     }
   }
+}
+
+/**
+ * Edits the deferred original response of an interaction using its webhook token.
+ * Retries briefly on 10015 (Unknown Webhook) in case the PATCH beats Discord processing the type-5 ack.
+ */
+export async function editOriginalInteractionResponse(
+  appId: string,
+  interactionToken: string,
+  payload: InteractionReplyPayload,
+): Promise<void> {
+  await withWebhookRetry(async () => {
+    await discordRequest<unknown>(
+      `/webhooks/${appId}/${interactionToken}/messages/@original`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      },
+      { auth: false },
+    );
+  });
+}
+
+/**
+ * Deletes the deferred original response of an interaction (used for silent success).
+ */
+export async function deleteOriginalInteractionResponse(
+  appId: string,
+  interactionToken: string,
+): Promise<void> {
+  await withWebhookRetry(async () => {
+    await discordRequest<void>(
+      `/webhooks/${appId}/${interactionToken}/messages/@original`,
+      {
+        method: "DELETE",
+      },
+      { auth: false },
+    );
+  });
 }

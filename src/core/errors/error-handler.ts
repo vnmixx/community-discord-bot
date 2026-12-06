@@ -101,6 +101,80 @@ function buildErrorRecoveryComponents(customId?: string): APIComponentInContaine
     ];
   }
 
+  if (customId.startsWith("cfs_adm:cfg")) {
+    return [
+      {
+        type: ComponentType.ActionRow,
+        components: [
+          {
+            type: ComponentType.Button,
+            style: ButtonStyle.Primary,
+            label: "Quay lại cấu hình",
+            custom_id: "cfs_adm:cfg_open",
+          },
+          {
+            type: ComponentType.Button,
+            style: ButtonStyle.Secondary,
+            label: "Quay lại bảng quản trị",
+            custom_id: "cfs_adm:home",
+          },
+        ],
+      },
+    ];
+  }
+
+  if (customId.startsWith("cfs_adm:")) {
+    return [
+      {
+        type: ComponentType.ActionRow,
+        components: [
+          {
+            type: ComponentType.Button,
+            style: ButtonStyle.Secondary,
+            label: "Quay lại bảng quản trị",
+            custom_id: "cfs_adm:home",
+          },
+        ],
+      },
+    ];
+  }
+
+  if (customId.startsWith("cfs_list:")) {
+    return [
+      {
+        type: ComponentType.ActionRow,
+        components: [
+          {
+            type: ComponentType.Button,
+            style: ButtonStyle.Secondary,
+            label: "Quay lại danh sách",
+            custom_id: "cfs_list:all:1:page",
+          },
+        ],
+      },
+    ];
+  }
+
+  if (customId.startsWith("cfs_rev:")) {
+    const parts = customId.slice("cfs_rev:".length).split(":");
+    const confessionId = parts[1];
+    if (confessionId && /^\d+$/.test(confessionId)) {
+      return [
+        {
+          type: ComponentType.ActionRow,
+          components: [
+            {
+              type: ComponentType.Button,
+              style: ButtonStyle.Secondary,
+              label: "Khôi phục thẻ duyệt",
+              custom_id: `cfs_rev:refresh:${confessionId}`,
+            },
+          ],
+        },
+      ];
+    }
+  }
+
   return undefined;
 }
 
@@ -120,9 +194,13 @@ export async function mapErrorToUserReply(
 
   if (error instanceof DiscordApiError) {
     if (error.isMissingPermissions()) {
+      const isConfessionContext =
+        context.commandName?.startsWith("cfs") || context.customId?.startsWith("cfs_");
       return errorCard(
         "Thiếu quyền thao tác",
-        "Bot không đủ quyền thao tác vai trò này do vai trò của Bot đang nằm thấp hơn `@Server Booster` hoặc thấp hơn vai trò cần sửa. Hãy nhờ Quản trị viên kéo vai trò của Bot lên cao hơn trong **Cài đặt máy chủ → Vai trò**.",
+        isConfessionContext
+          ? "Bot không đủ quyền thao tác trong kênh Confession hoặc kênh duyệt. Hãy kiểm tra Bot có đủ quyền **Xem kênh, Gửi tin nhắn, Tạo bài viết công khai, Quản lý chủ đề (Manage Threads)** và **Đính kèm tệp**."
+          : "Bot không đủ quyền thao tác vai trò này do vai trò của Bot đang nằm thấp hơn `@Server Booster` hoặc thấp hơn vai trò cần sửa. Hãy nhờ Quản trị viên kéo vai trò của Bot lên cao hơn trong **Cài đặt máy chủ → Vai trò**.",
         recovery,
       );
     }
