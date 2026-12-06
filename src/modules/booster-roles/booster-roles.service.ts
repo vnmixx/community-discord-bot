@@ -7,7 +7,7 @@ import {
 import { env } from "../../core/config/env.js";
 import {
   botCanManageRoles,
-  findTargetRolePosition,
+  buildNewRolePositionUpdates,
   userIsAdmin,
   userIsBooster,
 } from "../../core/discord/permissions.js";
@@ -548,16 +548,19 @@ export async function customizeMemberRole(
     getGuildMember(guildId, appId),
   ]);
 
-  const targetPos = findTargetRolePosition(roles, appId, botMember?.roles ?? []);
+  const positionUpdates = buildNewRolePositionUpdates(
+    roles,
+    newRole,
+    appId,
+    botMember?.roles ?? [],
+  );
   await Promise.all([
-    targetPos !== null
-      ? modifyGuildRolePositions(guildId, [{ id: newRole.id, position: targetPos }]).catch(
-          (posError: unknown) => {
-            if (!(posError instanceof DiscordApiError && posError.isMissingPermissions())) {
-              throw posError;
-            }
-          },
-        )
+    positionUpdates.length > 0
+      ? modifyGuildRolePositions(guildId, positionUpdates).catch((posError: unknown) => {
+          if (!(posError instanceof DiscordApiError && posError.isMissingPermissions())) {
+            throw posError;
+          }
+        })
       : Promise.resolve(),
     addMemberRole(guildId, userId, newRole.id),
   ]);

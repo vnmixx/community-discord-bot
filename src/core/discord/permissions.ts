@@ -38,34 +38,64 @@ export function userIsBooster(member: { premium_since?: string | null } | undefi
   return Boolean(member?.premium_since);
 }
 
+export interface RolePositionUpdate {
+  id: string;
+  position: number;
+}
+
 /**
- * Computes the target hierarchy position immediately above the default @Server Booster role,
- * staying strictly below the bot's highest role.
+ * Computes position updates to place a newly created role directly above @Server Booster
+ * (accounting for the +1 shift caused by inserting newRole) while staying below the bot's top role.
  */
-export function findTargetRolePosition(
-  roles: APIRole[],
+export function buildNewRolePositionUpdates(
+  rolesBeforeCreate: APIRole[],
+  newRole: Pick<APIRole, "id" | "position">,
   botUserId: string,
   botMemberRoleIds: string[] = [],
-): number | null {
-  const botRoleSet = new Set(botMemberRoleIds);
-  const botRoles = roles.filter(
-    (role) => role.tags?.bot_id === botUserId || botRoleSet.has(role.id),
-  );
-  const botTopPosition = Math.max(0, ...botRoles.map((role) => role.position));
+): RolePositionUpdate[] {
+  const shiftedRoles = rolesBeforeCreate.map((role) => ({
+    ...role,
+    position: role.position >= newRole.position ? role.position + 1 : role.position,
+  }));
 
-  if (botTopPosition <= 1) {
-    return null;
+  const botRoleSet = new Set(botMemberRoleIds);
+  const botTopPosition = Math.max(
+    0,
+    ...shiftedRoles
+      .filter((role) => role.tags?.bot_id === botUserId || botRoleSet.has(role.id))
+      .map((role) => role.position),
+  );
+
+  if (botTopPosition <= newRole.position) {
+    return [];
   }
 
-  const boosterRole = roles.find(
+  const boosterRole = shiftedRoles.find(
     (role) => role.tags !== undefined && "premium_subscriber" in role.tags,
   );
 
   if (boosterRole && boosterRole.position < botTopPosition) {
-    return boosterRole.position + 1 < botTopPosition
-      ? boosterRole.position + 1
-      : boosterRole.position;
+    if (boosterRole.position <= newRole.position) {
+      return [];
+    }
+    return [
+      { id: newRole.id, position: boosterRole.position },
+      { id: boosterRole.id, position: boosterRole.position - 1 },
+    ];
   }
 
-  return botTopPosition - 1;
+  const targetPos = botTopPosition - 1;
+  if (targetPos <= newRole.position) {
+    return [];
+  }
+
+  const anchorRole = shiftedRoles.find((role) => role.position === targetPos);
+  if (anchorRole && anchorRole.id !== newRole.id) {
+    return [
+      { id: newRole.id, position: targetPos },
+      { id: anchorRole.id, position: targetPos - 1 },
+    ];
+  }
+
+  return [{ id: newRole.id, position: targetPos }];
 }
