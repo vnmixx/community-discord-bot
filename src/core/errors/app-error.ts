@@ -1,7 +1,6 @@
 export type ErrorCode =
   | "VALIDATION_ERROR"
   | "PERMISSION_DENIED"
-  | "FEATURE_UNAVAILABLE"
   | "CONFLICT"
   | "NOT_FOUND"
   | "INTERNAL_ERROR";
@@ -40,16 +39,6 @@ export class PermissionError extends AppError {
   constructor(userMessage: string) {
     super("PERMISSION_DENIED", userMessage, 403);
     this.name = "PermissionError";
-  }
-}
-
-/**
- * Thrown when a server has not unlocked a required Discord Boost feature.
- */
-export class FeatureUnavailableError extends AppError {
-  constructor(userMessage: string) {
-    super("FEATURE_UNAVAILABLE", userMessage, 403);
-    this.name = "FeatureUnavailableError";
   }
 }
 

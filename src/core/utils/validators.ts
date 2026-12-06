@@ -69,8 +69,9 @@ export function getBlockedRoleNameReason(
   guildRoles: Array<{ id: string; name: string; permissions: string }> = [],
 ): string | null {
   const normalized = name.trim().toLowerCase();
+  const tokens = new Set(normalized.split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean));
 
-  const matchedKeyword = BLOCKED_ROLE_KEYWORDS.find((kw) => normalized.includes(kw));
+  const matchedKeyword = BLOCKED_ROLE_KEYWORDS.find((kw) => tokens.has(kw));
   if (matchedKeyword) {
     return `Tên vai trò không được chứa từ khóa nhạy cảm hoặc giả mạo ban quản trị (\`${matchedKeyword}\`).`;
   }

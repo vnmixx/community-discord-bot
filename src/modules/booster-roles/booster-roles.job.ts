@@ -11,14 +11,14 @@ import {
 import { notifyCriticalError } from "../../core/errors/error-notifier.js";
 import { createLogger } from "../../core/logger/logger.js";
 import { sleep } from "../../core/utils/sleep.js";
-
-const log = createLogger("sync-roles-job");
 import {
   deleteCustomRole,
   listBoosterRolesForSync,
   markDetached,
   markRestored,
 } from "./booster-roles.repo.js";
+
+const log = createLogger("sync-roles-job");
 
 const API_PACE_DELAY_MS = 50;
 
@@ -53,7 +53,7 @@ export async function runCustomRolesSync(): Promise<SyncSummary> {
   // Cache live guild role IDs per guild so manually deleted roles are cleaned up cleanly.
   const guildRoleIdsCache = new Map<string, Set<string>>();
 
-  for (const record of records) {
+  for (const [i, record] of records.entries()) {
     try {
       if (!record.roleId) {
         await deleteCustomRole(record.guildId, record.userId);
@@ -113,7 +113,9 @@ export async function runCustomRolesSync(): Promise<SyncSummary> {
         summary.deleted += 1;
       }
 
-      await sleep(API_PACE_DELAY_MS);
+      if (i < records.length - 1) {
+        await sleep(API_PACE_DELAY_MS);
+      }
     } catch (error) {
       summary.errors += 1;
       log.error("Failed to sync custom role record", {

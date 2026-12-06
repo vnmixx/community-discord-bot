@@ -17,6 +17,10 @@ export interface CreateOrModifyRolePayload {
   icon?: string | null;
 }
 
+export type GuildRoleWithColors = APIRole & {
+  colors?: { primary_color: number; secondary_color?: number | null };
+};
+
 /**
  * Represents a structured error returned by the Discord REST API.
  */
@@ -109,8 +113,8 @@ export async function getGuild(guildId: string): Promise<APIGuild> {
 /**
  * Fetches all roles in a guild.
  */
-export async function getGuildRoles(guildId: string): Promise<APIRole[]> {
-  return discordRequest<APIRole[]>(`/guilds/${guildId}/roles`);
+export async function getGuildRoles(guildId: string): Promise<GuildRoleWithColors[]> {
+  return discordRequest<GuildRoleWithColors[]>(`/guilds/${guildId}/roles`);
 }
 
 /**
@@ -136,8 +140,8 @@ export async function getGuildMember(
 export async function createGuildRole(
   guildId: string,
   payload: CreateOrModifyRolePayload & { name: string },
-): Promise<APIRole> {
-  return discordRequest<APIRole>(`/guilds/${guildId}/roles`, {
+): Promise<GuildRoleWithColors> {
+  return discordRequest<GuildRoleWithColors>(`/guilds/${guildId}/roles`, {
     method: "POST",
     body: JSON.stringify(payload),
   });
@@ -150,8 +154,8 @@ export async function modifyGuildRole(
   guildId: string,
   roleId: string,
   payload: CreateOrModifyRolePayload,
-): Promise<APIRole> {
-  return discordRequest<APIRole>(`/guilds/${guildId}/roles/${roleId}`, {
+): Promise<GuildRoleWithColors> {
+  return discordRequest<GuildRoleWithColors>(`/guilds/${guildId}/roles/${roleId}`, {
     method: "PATCH",
     body: JSON.stringify(payload),
   });
@@ -163,8 +167,8 @@ export async function modifyGuildRole(
 export async function modifyGuildRolePositions(
   guildId: string,
   positions: Array<{ id: string; position: number }>,
-): Promise<APIRole[]> {
-  return discordRequest<APIRole[]>(`/guilds/${guildId}/roles`, {
+): Promise<GuildRoleWithColors[]> {
+  return discordRequest<GuildRoleWithColors[]>(`/guilds/${guildId}/roles`, {
     method: "PATCH",
     body: JSON.stringify(positions),
   });

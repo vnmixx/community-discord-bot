@@ -16,7 +16,7 @@ import { getCommand, getComponentHandler } from "./core/discord/registry.js";
 import { errorCard, type InteractionReplyPayload } from "./core/discord/responses.js";
 import { editOriginalInteractionResponse } from "./core/discord/rest.js";
 import { AppError } from "./core/errors/app-error.js";
-import { mapErrorToUserReply } from "./core/errors/error-handler.js";
+import { mapErrorToUserReply, type ErrorContext } from "./core/errors/error-handler.js";
 import { notifyCriticalError } from "./core/errors/error-notifier.js";
 import { createLogger } from "./core/logger/logger.js";
 
@@ -34,6 +34,25 @@ async function editSafe(
   }
 }
 
+async function executeDeferredInteraction(
+  interaction: APIChatInputApplicationCommandInteraction | APIMessageComponentInteraction,
+  context: Omit<ErrorContext, "guildId" | "userId">,
+  run: () => Promise<InteractionReplyPayload> | InteractionReplyPayload,
+): Promise<void> {
+  let reply: InteractionReplyPayload;
+  try {
+    reply = await run();
+  } catch (error) {
+    reply = await mapErrorToUserReply(error, {
+      ...context,
+      guildId: interaction.guild_id,
+      userId: interaction.member?.user.id,
+    });
+  }
+
+  await editSafe(interaction.application_id, interaction.token, reply);
+}
+
 /**
  * Dispatches an application command in the background and edits the deferred response.
  */
@@ -41,23 +60,12 @@ async function processCommand(
   interaction: APIChatInputApplicationCommandInteraction,
 ): Promise<void> {
   const command = getCommand(interaction.data.name);
-  let reply: InteractionReplyPayload;
 
-  if (!command) {
-    reply = errorCard("Lệnh không hợp lệ", "Lệnh này hiện không được hỗ trợ.");
-  } else {
-    try {
-      reply = await command.execute(interaction);
-    } catch (error) {
-      reply = await mapErrorToUserReply(error, {
-        commandName: interaction.data.name,
-        guildId: interaction.guild_id,
-        userId: interaction.member?.user.id,
-      });
-    }
-  }
-
-  await editSafe(interaction.application_id, interaction.token, reply);
+  await executeDeferredInteraction(interaction, { commandName: interaction.data.name }, () =>
+    command
+      ? command.execute(interaction)
+      : errorCard("Lệnh không hợp lệ", "Lệnh này hiện không được hỗ trợ."),
+  );
 }
 
 /**
@@ -66,23 +74,12 @@ async function processCommand(
 async function processComponent(interaction: APIMessageComponentInteraction): Promise<void> {
   const customId = interaction.data.custom_id;
   const handler = getComponentHandler(customId);
-  let reply: InteractionReplyPayload;
 
-  if (!handler) {
-    reply = errorCard("Thao tác không hợp lệ", "Nút bấm này không còn được hỗ trợ.");
-  } else {
-    try {
-      reply = await handler.execute(interaction);
-    } catch (error) {
-      reply = await mapErrorToUserReply(error, {
-        customId,
-        guildId: interaction.guild_id,
-        userId: interaction.member?.user.id,
-      });
-    }
-  }
-
-  await editSafe(interaction.application_id, interaction.token, reply);
+  await executeDeferredInteraction(interaction, { customId }, () =>
+    handler
+      ? handler.execute(interaction)
+      : errorCard("Thao tác không hợp lệ", "Nút bấm này không còn được hỗ trợ."),
+  );
 }
 
 export function createApp(): Hono {

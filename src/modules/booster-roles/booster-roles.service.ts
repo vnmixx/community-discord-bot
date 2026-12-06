@@ -3,7 +3,6 @@ import {
   ComponentType,
   type APIChatInputApplicationCommandInteraction,
   type APIComponentInContainer,
-  type APIRole,
 } from "discord-api-types/v10";
 import { env } from "../../core/config/env.js";
 import {
@@ -28,6 +27,7 @@ import {
   modifyGuildRolePositions,
   removeMemberRole,
   type CreateOrModifyRolePayload,
+  type GuildRoleWithColors,
   type RoleColorsPayload,
 } from "../../core/discord/rest.js";
 import {
@@ -58,13 +58,6 @@ import {
   type RoleListFilter,
 } from "./booster-roles.repo.js";
 
-type RoleWithColors = APIRole & {
-  colors?: {
-    primary_color: number;
-    secondary_color?: number | null;
-  };
-};
-
 type GuildMemberContext = NonNullable<APIChatInputApplicationCommandInteraction["member"]>;
 
 export type ClearTarget = "secondary_color" | "colors" | "icon" | "all";
@@ -72,6 +65,11 @@ export type ClearTarget = "secondary_color" | "colors" | "icon" | "all";
 const LIST_PAGE_SIZE = 8;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 export const LIST_COMPONENT_PREFIX = "br_list:";
+
+const ROLE_TYPE_LABELS: Record<CustomRoleType, string> = {
+  booster: "Booster",
+  permanent: "Vĩnh viễn",
+};
 
 export interface CustomizeRoleInput {
   guildId: string;
@@ -118,7 +116,7 @@ export interface ListCustomRolesInput {
   page: number;
 }
 
-function getRoleIconUrl(role: RoleWithColors): string | undefined {
+function getRoleIconUrl(role: GuildRoleWithColors): string | undefined {
   if (!role.icon) {
     return undefined;
   }
@@ -126,7 +124,7 @@ function getRoleIconUrl(role: RoleWithColors): string | undefined {
 }
 
 function buildRoleReplyCard(
-  role: RoleWithColors,
+  role: GuildRoleWithColors,
   title: string,
   kind: "success" | "info" = "success",
   roleType?: CustomRoleType,
@@ -144,7 +142,7 @@ function buildRoleReplyCard(
 
   const lines = [`• **Vai trò:** <@&${role.id}> (\`${role.name}\`)`, `• **Màu sắc:** ${colorText}`];
   if (roleType) {
-    lines.push(`• **Loại quyền:** ${roleType === "permanent" ? "Vĩnh viễn" : "Booster"}`);
+    lines.push(`• **Loại quyền:** ${ROLE_TYPE_LABELS[roleType]}`);
   }
 
   const description = lines.join("\n");
@@ -193,7 +191,7 @@ async function ensureEligibleMember(
 
 function formatItemStatus(
   record: CustomRoleRecord,
-  guildRoleMap: Map<string, RoleWithColors>,
+  guildRoleMap: Map<string, GuildRoleWithColors>,
   now: number,
   graceMs: number,
 ): string {
@@ -305,8 +303,7 @@ export async function listCustomRolesCard(
           pageSize: LIST_PAGE_SIZE,
         });
 
-  const filterLabel =
-    input.filter === "all" ? "Tất cả" : input.filter === "booster" ? "Booster" : "Vĩnh viễn";
+  const filterLabel = input.filter === "all" ? "Tất cả" : ROLE_TYPE_LABELS[input.filter];
   const components = buildListComponents(input.filter, safePage, totalPages);
 
   if (items.length === 0) {
@@ -318,14 +315,14 @@ export async function listCustomRolesCard(
     );
   }
 
-  const guildRoles = (await getGuildRoles(input.guildId)) as RoleWithColors[];
-  const guildRoleMap = new Map<string, RoleWithColors>(guildRoles.map((r) => [r.id, r]));
+  const guildRoles = await getGuildRoles(input.guildId);
+  const guildRoleMap = new Map<string, GuildRoleWithColors>(guildRoles.map((r) => [r.id, r]));
   const now = Date.now();
   const graceMs = env.roleGracePeriodMs;
 
   const lines = items.map((record, index) => {
     const order = (safePage - 1) * LIST_PAGE_SIZE + index + 1;
-    const typeLabel = record.type === "permanent" ? "Vĩnh viễn" : "Booster";
+    const typeLabel = ROLE_TYPE_LABELS[record.type];
     const roleMention = record.roleId ? `<@&${record.roleId}>` : "_Chưa tạo_";
     const statusText = formatItemStatus(record, guildRoleMap, now, graceMs);
     return `**${order}.** <@${record.userId}> — ${roleMention}\n└ Loại: **${typeLabel}** · Trạng thái: ${statusText}`;
@@ -346,7 +343,7 @@ export async function getMemberRoleInfo(input: RoleInfoInput): Promise<Interacti
   const { guildId, appPermissions, member } = input;
   const userId = member.user.id;
   const { record, roleType } = await ensureEligibleMember(guildId, appPermissions, member);
-  const typeLabel = roleType === "permanent" ? "Vĩnh viễn" : "Booster";
+  const typeLabel = ROLE_TYPE_LABELS[roleType];
 
   if (!record?.roleId) {
     return infoCard(
@@ -355,7 +352,7 @@ export async function getMemberRoleInfo(input: RoleInfoInput): Promise<Interacti
     );
   }
 
-  const roles = (await getGuildRoles(guildId)) as RoleWithColors[];
+  const roles = await getGuildRoles(guildId);
   const existingRole = roles.find((r) => r.id === record.roleId);
   if (!existingRole) {
     return infoCard(
@@ -431,7 +428,7 @@ export async function customizeMemberRole(
   const skippedNotices: string[] = [];
   let skipIcon = false;
 
-  let roles: RoleWithColors[];
+  let roles: GuildRoleWithColors[];
   if (needsGradientFeature || needsIconFeature) {
     const [guild, guildRoles] = await Promise.all([getGuild(guildId), getGuildRoles(guildId)]);
     const features = new Set<string>(guild.features);
@@ -449,9 +446,9 @@ export async function customizeMemberRole(
       );
     }
 
-    roles = guildRoles as RoleWithColors[];
+    roles = guildRoles;
   } else {
-    roles = (await getGuildRoles(guildId)) as RoleWithColors[];
+    roles = await getGuildRoles(guildId);
   }
 
   const iconDataUri =
@@ -501,7 +498,7 @@ export async function customizeMemberRole(
 
     const hasChanges = Object.keys(patchPayload).length > 0;
     const updatedRole = hasChanges
-      ? ((await modifyGuildRole(guildId, existingRole.id, patchPayload)) as RoleWithColors)
+      ? await modifyGuildRole(guildId, existingRole.id, patchPayload)
       : existingRole;
 
     await upsertCustomRole({
@@ -543,24 +540,28 @@ export async function customizeMemberRole(
   const createPayload: CreateOrModifyRolePayload & { name: string } = {
     name: validatedName ?? defaultName.slice(0, 100),
   };
-  if (colorsPayload !== undefined) createPayload.colors = createPayload.colors ?? colorsPayload;
+  if (colorsPayload !== undefined) createPayload.colors = colorsPayload;
   if (iconDataUri !== undefined) createPayload.icon = iconDataUri;
 
-  const newRole = (await createGuildRole(guildId, createPayload)) as RoleWithColors;
+  const [newRole, botMember] = await Promise.all([
+    createGuildRole(guildId, createPayload),
+    getGuildMember(guildId, appId),
+  ]);
 
-  const botMember = await getGuildMember(guildId, appId);
   const targetPos = findTargetRolePosition(roles, appId, botMember?.roles ?? []);
-  if (targetPos !== null) {
-    try {
-      await modifyGuildRolePositions(guildId, [{ id: newRole.id, position: targetPos }]);
-    } catch (posError) {
-      if (!(posError instanceof DiscordApiError && posError.isMissingPermissions())) {
-        throw posError;
-      }
-    }
-  }
+  await Promise.all([
+    targetPos !== null
+      ? modifyGuildRolePositions(guildId, [{ id: newRole.id, position: targetPos }]).catch(
+          (posError: unknown) => {
+            if (!(posError instanceof DiscordApiError && posError.isMissingPermissions())) {
+              throw posError;
+            }
+          },
+        )
+      : Promise.resolve(),
+    addMemberRole(guildId, userId, newRole.id),
+  ]);
 
-  await addMemberRole(guildId, userId, newRole.id);
   await upsertCustomRole({
     guildId,
     userId,
@@ -590,7 +591,7 @@ export async function clearMemberRole(input: ClearRoleInput): Promise<Interactio
     throw new NotFoundError("Bạn chưa có vai trò riêng nào để xóa thuộc tính.");
   }
 
-  const roles = (await getGuildRoles(guildId)) as RoleWithColors[];
+  const roles = await getGuildRoles(guildId);
   const existingRole = roles.find((r) => r.id === record.roleId);
   if (!existingRole) {
     throw new NotFoundError("Không tìm thấy vai trò riêng của bạn trên máy chủ.");
@@ -599,7 +600,7 @@ export async function clearMemberRole(input: ClearRoleInput): Promise<Interactio
   const patchPayload: CreateOrModifyRolePayload = {};
   if (target === "secondary_color") {
     const primary = existingRole.colors?.primary_color ?? existingRole.color;
-    if (primary === 0 || existingRole.colors?.secondary_color === null) {
+    if (primary === 0 || (existingRole.colors?.secondary_color ?? null) === null) {
       return infoCard("Không có màu phụ", "Vai trò của bạn hiện không bật chế độ 2 màu.");
     }
     patchPayload.colors = { primary_color: primary, secondary_color: null };
@@ -622,11 +623,7 @@ export async function clearMemberRole(input: ClearRoleInput): Promise<Interactio
     await addMemberRole(guildId, userId, existingRole.id);
   }
 
-  const updatedRole = (await modifyGuildRole(
-    guildId,
-    existingRole.id,
-    patchPayload,
-  )) as RoleWithColors;
+  const updatedRole = await modifyGuildRole(guildId, existingRole.id, patchPayload);
 
   await upsertCustomRole({
     guildId,
@@ -651,11 +648,6 @@ export async function grantPermanentRole(
     throw new PermissionError("Chỉ **Quản trị viên** mới có quyền sử dụng lệnh `/role-admin`.");
   }
 
-  const targetMember = await getGuildMember(guildId, targetUserId);
-  if (!targetMember) {
-    throw new NotFoundError("Thành viên này hiện không còn trong máy chủ.");
-  }
-
   if (targetRoleId) {
     if (!botCanManageRoles(appPermissions)) {
       throw new PermissionError("Bot đang thiếu quyền **Quản lý vai trò** để gắn vai trò này.");
@@ -665,7 +657,16 @@ export async function grantPermanentRole(
       throw new ConflictError("Không thể liên kết vai trò `@everyone`.");
     }
 
-    const roles = await getGuildRoles(guildId);
+    const [targetMember, roles, ownerRecord] = await Promise.all([
+      getGuildMember(guildId, targetUserId),
+      getGuildRoles(guildId),
+      getCustomRoleByRoleId(guildId, targetRoleId),
+    ]);
+
+    if (!targetMember) {
+      throw new NotFoundError("Thành viên này hiện không còn trong máy chủ.");
+    }
+
     const targetRole = roles.find((r) => r.id === targetRoleId);
     if (!targetRole) {
       throw new NotFoundError("Không tìm thấy vai trò này trên máy chủ.");
@@ -676,7 +677,6 @@ export async function grantPermanentRole(
       );
     }
 
-    const ownerRecord = await getCustomRoleByRoleId(guildId, targetRoleId);
     if (ownerRecord && ownerRecord.userId !== targetUserId) {
       throw new ConflictError(
         `Vai trò <@&${targetRoleId}> hiện đã thuộc quyền quản lý của <@${ownerRecord.userId}>.`,
@@ -698,6 +698,11 @@ export async function grantPermanentRole(
       "Đã cấp quyền vĩnh viễn",
       `Đã cấp quyền giữ vai trò riêng **vĩnh viễn** cho <@${targetUserId}> và liên kết với <@&${targetRoleId}>.`,
     );
+  }
+
+  const targetMember = await getGuildMember(guildId, targetUserId);
+  if (!targetMember) {
+    throw new NotFoundError("Thành viên này hiện không còn trong máy chủ.");
   }
 
   await setRoleTypeGrant({
